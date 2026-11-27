@@ -1,0 +1,116 @@
+<ui:FluentWindow x:Class="ATC.App.Views.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:pages="clr-namespace:ATC.App.Views.Pages"
+                 Title="{Binding L[app.title], Mode=OneWay}"
+                 Icon="pack://application:,,,/ATC.App;component/Assets/atc.ico"
+                 Width="1280"
+                 Height="840"
+                 MinWidth="980"
+                 MinHeight="660"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+
+    <!-- Windows 11 TitleBar -->
+    <ui:TitleBar x:Name="MainTitleBar"
+                 Grid.Row="0"
+                 Title="{Binding L[app.titlebar], Mode=OneWay}"
+                 ShowMaximize="True"
+                 ShowMinimize="True">
+      <ui:TitleBar.Icon>
+        <ui:SymbolIcon Symbol="DeveloperBoard24" />
+      </ui:TitleBar.Icon>
+      <ui:TitleBar.TrailingContent>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+          <Border CornerRadius="6"
+                  Padding="8,3"
+                  Margin="0,0,8,0"
+                  Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                  VerticalAlignment="Center">
+            <TextBlock Text="{Binding PluginCountSummary}"
+                       FontSize="11"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </Border>
+          <ui:Button Appearance="Transparent"
+                     Icon="{ui:SymbolIcon DarkTheme24}"
+                     ToolTip="{Binding L[settings.theme_title], Mode=OneWay}"
+                     Command="{Binding ToggleThemeCommand}"
+                     Padding="6,4"
+                     Margin="0,0,4,0" />
+          <ui:Button Appearance="Transparent"
+                     Icon="{ui:SymbolIcon Power24}"
+                     ToolTip="{Binding L[tray.exit], Mode=OneWay}"
+                     Command="{Binding ExitAppCommand}"
+                     Padding="6,4" />
+        </StackPanel>
+      </ui:TitleBar.TrailingContent>
+    </ui:TitleBar>
+
+    <!-- WinUI 3 NavigationView -->
+    <ui:NavigationView x:Name="RootNavigation"
+                       Grid.Row="1"
+                       PaneDisplayMode="Left"
+                       OpenPaneLength="210"
+                       IsPaneToggleVisible="True"
+                       IsBackButtonVisible="Collapsed"
+                       Transition="FadeInWithSlide"
+                       Navigated="OnNavigationNavigated">
+      <ui:NavigationView.MenuItems>
+        <ui:NavigationViewItem Content="{Binding L[nav.devices], Mode=OneWay}"
+                               TargetPageTag="devices"
+                               TargetPageType="{x:Type pages:DevicesPage}"
+                               Icon="{ui:SymbolIcon Home24}" />
+        <ui:NavigationViewItem Content="{Binding L[nav.control], Mode=OneWay}"
+                               TargetPageTag="control"
+                               TargetPageType="{x:Type pages:ControlPage}"
+                               Icon="{ui:SymbolIcon Options24}" />
+        <ui:NavigationViewItem Content="{Binding L[nav.catalog], Mode=OneWay}"
+                               TargetPageTag="catalog"
+                               TargetPageType="{x:Type pages:SupportedDevicesPage}"
+                               Icon="{ui:SymbolIcon AppsListDetail24}" />
+        <ui:NavigationViewItem Content="{Binding L[nav.instances], Mode=OneWay}"
+                               TargetPageTag="instances"
+                               TargetPageType="{x:Type pages:InstancesPage}"
+                               Icon="{ui:SymbolIcon DeveloperBoard24}" />
+        <ui:NavigationViewItem Content="{Binding L[nav.automation], Mode=OneWay}"
+                               TargetPageTag="automation"
+                               TargetPageType="{x:Type pages:AutomationPage}"
+                               Icon="{ui:SymbolIcon Flash24}" />
+      </ui:NavigationView.MenuItems>
+
+      <ui:NavigationView.FooterMenuItems>
+        <ui:NavigationViewItem Content="{Binding L[nav.settings], Mode=OneWay}"
+                               TargetPageTag="settings"
+                               TargetPageType="{x:Type pages:SettingsPage}"
+                               Icon="{ui:SymbolIcon Settings24}" />
+      </ui:NavigationView.FooterMenuItems>
+    </ui:NavigationView>
+
+    <!-- Status Strip -->
+    <Border Grid.Row="2"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="16,7">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right"
+                   Text="{Binding GatewayClientSummary}"
+                   FontSize="11"
+                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                   HorizontalAlignment="Right" />
+        <TextBlock Text="{Binding StatusMessage}"
+                   FontSize="11"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                   TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </Border>
+  </Grid>
+</ui:FluentWindow>

@@ -1,0 +1,63 @@
+<ui:FluentWindow x:Class="ATC.App.Views.PowerCountdownWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="ATC 系统电源保护倒计时"
+                 Width="480"
+                 Height="290"
+                 WindowStartupLocation="CenterScreen"
+                 Topmost="True"
+                 ResizeMode="NoResize"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <ui:TitleBar Grid.Row="0"
+                 Title="系统电源保护倒计时"
+                 ShowMaximize="False"
+                 ShowMinimize="False" />
+
+    <Grid Grid.Row="1" Margin="20,12,20,20">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <ui:InfoBar x:Name="UrgentBanner"
+                  Grid.Row="0"
+                  Title="⚠ 自动电源保护即将执行"
+                  Severity="Error"
+                  IsOpen="True"
+                  IsClosable="False" />
+
+      <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="4,12">
+        <TextBlock x:Name="ReasonText"
+                   Text="触发原因"
+                   TextWrapping="Wrap"
+                   FontSize="13"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <TextBlock x:Name="CountdownText"
+                   Text="60 秒后执行"
+                   FontSize="30"
+                   FontWeight="Bold"
+                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                   Margin="0,10,0,0" />
+      </StackPanel>
+
+      <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+        <ui:Button Content="立即中止 / 取消执行"
+                   Icon="{ui:SymbolIcon Dismiss24}"
+                   Appearance="Danger"
+                   Padding="20,10"
+                   FontSize="14"
+                   Click="OnCancelClicked" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</ui:FluentWindow>

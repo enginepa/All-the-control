@@ -1,0 +1,121 @@
+<Page x:Class="ATC.App.Views.Pages.SettingsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Settings"
+      Background="Transparent">
+  <Page.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+  </Page.Resources>
+
+  <ScrollViewer Margin="24,18,24,20" VerticalScrollBarVisibility="Auto">
+    <StackPanel>
+      <TextBlock Text="{Binding L[settings.title], Mode=OneWay}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+      <TextBlock Text="{Binding L[settings.subtitle], Mode=OneWay}"
+                 FontSize="12"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                 Margin="0,4,0,16" />
+
+      <!-- Personalization & i18n -->
+      <TextBlock Text="{Binding L[settings.personalization], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ui:CardControl Icon="{ui:SymbolIcon DarkTheme24}" Margin="0,0,0,8">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[settings.theme_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[settings.theme_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding IsDarkTheme, Mode=TwoWay}"
+                         OnContent="{Binding L[settings.theme_dark], Mode=OneWay}"
+                         OffContent="{Binding L[settings.theme_light], Mode=OneWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Icon="{ui:SymbolIcon AppsListDetail24}" Margin="0,0,0,16">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[settings.language_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[settings.language_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ComboBox Width="220"
+                  ItemsSource="{Binding AvailableLocales}"
+                  DisplayMemberPath="DisplayName"
+                  SelectedValuePath="Code"
+                  SelectedValue="{Binding SelectedLocale, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <!-- HTTP REST + WebSocket Gateway -->
+      <TextBlock Text="{Binding L[settings.gateway_section], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ui:InfoBar Title="{Binding L[settings.gateway_warn_title], Mode=OneWay}"
+                  Message="{Binding L[settings.gateway_warn_msg], Mode=OneWay}"
+                  Severity="Warning"
+                  IsClosable="False"
+                  IsOpen="True"
+                  Margin="0,0,0,10" />
+
+      <ui:Card Padding="16" Margin="0,0,0,16">
+        <StackPanel>
+          <DockPanel Margin="0,0,0,12">
+            <ui:Button DockPanel.Dock="Right"
+                       Content="{Binding L[settings.apply_net], Mode=OneWay}"
+                       Appearance="Primary"
+                       Command="{Binding ApplyGatewaySettingsCommand}" />
+            <WrapPanel>
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="{Binding L[settings.bind_addr], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:TextBox Width="150" Text="{Binding GatewayBindAddress, UpdateSourceTrigger=PropertyChanged}" />
+              </StackPanel>
+              <StackPanel Margin="0,0,16,0">
+                <TextBlock Text="{Binding L[settings.port], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:TextBox Width="85" Text="{Binding GatewayPort, UpdateSourceTrigger=PropertyChanged}" />
+              </StackPanel>
+              <StackPanel VerticalAlignment="Bottom" Margin="0,0,12,4">
+                <ui:ToggleSwitch IsChecked="{Binding AllowLoopbackWithoutToken, Mode=TwoWay}"
+                                 OnContent="{Binding L[settings.loopback_no_auth_on], Mode=OneWay}"
+                                 OffContent="{Binding L[settings.loopback_no_auth_off], Mode=OneWay}" />
+              </StackPanel>
+            </WrapPanel>
+          </DockPanel>
+
+          <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <WrapPanel VerticalAlignment="Center">
+              <TextBlock Text="{Binding L[settings.token_label], Mode=OneWay}" VerticalAlignment="Center" FontSize="13" Margin="0,0,8,6" />
+              <ui:TextBox Width="320" IsReadOnly="True" Text="{Binding DisplayedToken, Mode=OneWay}" Margin="0,0,10,6" />
+              <ui:ToggleSwitch IsChecked="{Binding ShowTokenPlaintext, Mode=TwoWay}"
+                               OnContent="{Binding L[settings.show_token], Mode=OneWay}"
+                               OffContent="{Binding L[settings.hide_token], Mode=OneWay}"
+                               Margin="0,0,10,6" />
+              <ui:Button Content="{Binding L[settings.copy], Mode=OneWay}" Icon="{ui:SymbolIcon Copy24}" Appearance="Secondary" Command="{Binding CopyTokenCommand}" Margin="0,0,8,6" />
+              <ui:Button Content="{Binding L[settings.reset_token], Mode=OneWay}" Icon="{ui:SymbolIcon ArrowSync24}" Appearance="Danger" Command="{Binding ResetTokenCommand}" Margin="0,0,0,6" />
+            </WrapPanel>
+          </Border>
+        </StackPanel>
+      </ui:Card>
+
+      <!-- Ignored Endpoints -->
+      <TextBlock Text="{Binding L[settings.ignored_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ui:Card Padding="14">
+        <StackPanel>
+          <TextBlock Text="{Binding L[settings.ignored_empty], Mode=OneWay}"
+                     FontSize="12"
+                     Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                     Visibility="{Binding HasNoIgnoredEndpoints, Converter={StaticResource BoolToVis}}" />
+          <ItemsControl ItemsSource="{Binding IgnoredEndpoints}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,4">
+                  <ui:Button DockPanel.Dock="Right"
+                             Content="{Binding DataContext.L[settings.unignore], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                             Appearance="Secondary"
+                             Command="{Binding DataContext.UnignoreEndpointCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                             CommandParameter="{Binding}" />
+                  <TextBlock Text="{Binding}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ui:Card>
+    </StackPanel>
+  </ScrollViewer>
+</Page>

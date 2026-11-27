@@ -1,0 +1,97 @@
+<Page x:Class="ATC.App.Views.Pages.AutomationPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      Title="Automation"
+      Background="Transparent">
+  <ScrollViewer Margin="24,18,24,20" VerticalScrollBarVisibility="Auto">
+    <StackPanel>
+      <TextBlock Text="{Binding L[automation.title], Mode=OneWay}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+      <TextBlock Text="{Binding L[automation.subtitle], Mode=OneWay}"
+                 FontSize="12"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                 Margin="0,4,0,16" />
+
+      <ui:CardControl Icon="{ui:SymbolIcon BatteryCharge24}" Margin="0,0,0,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[automation.ups_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[automation.ups_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="{Binding L[automation.ups_btn], Mode=OneWay}"
+                   Appearance="Primary"
+                   Command="{Binding AddUpsPresetsCommand}" />
+      </ui:CardControl>
+
+      <ui:CardExpander IsExpanded="True" Margin="0,0,0,14">
+        <ui:CardExpander.Icon>
+          <ui:SymbolIcon Symbol="Flash24" />
+        </ui:CardExpander.Icon>
+        <ui:CardExpander.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[automation.builder_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[automation.builder_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
+        </ui:CardExpander.Header>
+
+        <WrapPanel>
+          <ui:TextBox Width="170" PlaceholderText="Name" Text="{Binding NewRuleName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ui:TextBox Width="120" PlaceholderText="Device ID / *" Text="{Binding NewRuleDeviceId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ui:TextBox Width="135" PlaceholderText="Metric key" Text="{Binding NewRuleMetricKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ComboBox Width="85" ItemsSource="{Binding ComparisonOperators}" SelectedItem="{Binding NewRuleOperator}" Margin="0,0,8,8" />
+          <ui:TextBox Width="70" PlaceholderText="Threshold" Text="{Binding NewRuleThreshold, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ui:TextBox Width="65" PlaceholderText="Sustained s" Text="{Binding NewRuleSustained, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ComboBox Width="120" ItemsSource="{Binding PowerActions}" SelectedItem="{Binding NewRulePowerAction}" Margin="0,0,8,8" />
+          <ui:TextBox Width="70" PlaceholderText="Countdown s" Text="{Binding NewRuleCountdownSec, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
+          <ui:Button Content="{Binding L[automation.add_rule], Mode=OneWay}" Appearance="Primary" Command="{Binding AddCustomPowerRuleCommand}" Margin="0,0,0,8" />
+        </WrapPanel>
+      </ui:CardExpander>
+
+      <TextBlock Text="{Binding L[automation.rules_list], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ItemsControl ItemsSource="{Binding AutomationRules}" Margin="0,0,0,14">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <ui:CardControl Margin="0,0,0,8">
+              <ui:CardControl.Header>
+                <StackPanel>
+                  <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                  <TextBlock Text="{Binding SummaryText}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+              </ui:CardControl.Header>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:ToggleSwitch IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                 OnContent="{Binding DataContext.L[control.toggle_on], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                 OffContent="{Binding DataContext.L[control.toggle_off], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                 Margin="0,0,12,0" />
+                <ui:Button Content="{Binding DataContext.L[automation.test_trigger], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" Appearance="Secondary" Command="{Binding TestTriggerCommand}" Margin="0,0,8,0" />
+                <ui:Button Content="{Binding DataContext.L[automation.delete], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" Icon="{ui:SymbolIcon Delete24}" Appearance="Danger" Command="{Binding DeleteCommand}" />
+              </StackPanel>
+            </ui:CardControl>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <ui:CardExpander IsExpanded="False">
+        <ui:CardExpander.Icon>
+          <ui:SymbolIcon Symbol="History24" />
+        </ui:CardExpander.Icon>
+        <ui:CardExpander.Header>
+          <TextBlock Text="{Binding L[automation.logs_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+        </ui:CardExpander.Header>
+        <ItemsControl ItemsSource="{Binding AutomationLogs}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="4,6">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding ExecutedAtUtc}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                  <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                </DockPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ui:CardExpander>
+    </StackPanel>
+  </ScrollViewer>
+</Page>

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>ATC.Tests</RootNamespace>
+    <AssemblyName>ATC.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ATC.Sdk\ATC.Sdk.csproj" />
+    <ProjectReference Include="..\..\src\ATC.Core\ATC.Core.csproj" />
+    <ProjectReference Include="..\..\src\ATC.Host.x64\ATC.Host.x64.csproj" />
+    <ProjectReference Include="..\..\src\ATC.App\ATC.App.csproj" />
+  </ItemGroup>
+</Project>

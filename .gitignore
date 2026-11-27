@@ -1,0 +1,27 @@
+# User data, credentials & runtime state
+data/*
+!data/.gitkeep
+**/account.json
+
+# Portable distribution & packages
+publish/
+
+# .NET build artifacts
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Databases, logs & temp files
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.tmp
+
+# OS artifacts
+Thumbs.db
+.DS_Store
