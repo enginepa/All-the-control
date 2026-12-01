@@ -86,15 +86,47 @@ public sealed class DeviceBroker : IDisposable
             {
                 ep.State = dev.IsManuallyDisconnected ? EndpointState.Disconnected : EndpointState.Lost;
             }
-            if (_catalog.Plugins.TryGetValue(dev.PluginId, out var plugin))
-            {
-                var caps = plugin.GetEffectiveCapabilities(dev.DeviceProfileId);
-                dev.Capabilities = caps;
-                plugin.Translations.TryGetValue(plugin.DefaultLocale, out var tr);
-                dev.Controls = PluginCatalog.BuildControlsFromCapabilities(caps, tr);
-            }
+            HydrateDeviceMetadata(dev);
             _devices[dev.LogicalDeviceId] = dev;
         }
+    }
+
+    /// <summary>
+    /// Populates or refreshes Capabilities and Controls for all loaded devices from the current PluginCatalog.
+    /// Useful after Catalog.Scan() or hot plugin reloads so offline/historical devices never stay with empty controls.
+    /// </summary>
+    public void HydrateCatalogMetadata()
+    {
+        foreach (var dev in _devices.Values)
+        {
+            bool changed = HydrateDeviceMetadata(dev);
+            if (changed)
+            {
+                DeviceUpdated?.Invoke(dev);
+            }
+        }
+    }
+
+    private bool HydrateDeviceMetadata(LogicalDevice dev)
+    {
+        if (!_catalog.Plugins.TryGetValue(dev.PluginId, out var plugin))
+        {
+            return false;
+        }
+
+        var caps = plugin.GetEffectiveCapabilities(dev.DeviceProfileId);
+        plugin.Translations.TryGetValue(plugin.DefaultLocale, out var tr);
+        var controls = PluginCatalog.BuildControlsFromCapabilities(caps, tr);
+
+        bool changed =
+            dev.Capabilities.Count != caps.Count ||
+            dev.Controls.Count != controls.Count ||
+            !dev.Capabilities.Select(c => c.Type).SequenceEqual(caps.Select(c => c.Type), StringComparer.OrdinalIgnoreCase) ||
+            !dev.Controls.Select(c => c.ControlId).SequenceEqual(controls.Select(c => c.ControlId), StringComparer.OrdinalIgnoreCase);
+
+        dev.Capabilities = caps;
+        dev.Controls = controls;
+        return changed;
     }
 
     public IReadOnlyList<LogicalDevice> GetAllDevices() =>

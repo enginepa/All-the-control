@@ -67,6 +67,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _debugResponseJson = string.Empty;
     private string _trayStatusSummary = string.Empty;
     private string _trayWarningMessage = string.Empty;
+    private string _selectedDeviceCapabilitySignature = string.Empty;
 
     public LocalizationService L { get; }
     public IReadOnlyList<LocaleDescriptor> AvailableLocales => L.AvailableLocales;
@@ -457,13 +458,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 SelectedDevice = Devices[0];
             }
-            else if (SelectedDevice?.LogicalDeviceId == dev.LogicalDeviceId)
+            else if (SelectedDevice is not null &&
+                     SelectedDevice.LogicalDeviceId.Equals(dev.LogicalDeviceId, StringComparison.OrdinalIgnoreCase))
             {
-                IsLangtuWireless24g = IsLangtuKeyboard && SelectedDevice.Model.ActiveTransport != TransportKind.Wired;
-                RebuildSelectedDeviceMetrics();
-                SyncSelectedDeviceControlsFromTelemetry();
-                LoadRawConfigForSelected();
-                RefreshSelectedDeviceCommand.RaiseCanExecuteChanged();
+                var expectedControlIds = GetDisplayableControls(dev).Select(c => c.ControlId).ToList();
+                bool controlsNeedRebuild =
+                    (SelectedDeviceControls.Count == 0 && expectedControlIds.Count > 0) ||
+                    SelectedDeviceControls.Count != expectedControlIds.Count ||
+                    !SelectedDeviceControls.Select(c => c.ControlId).SequenceEqual(expectedControlIds, StringComparer.OrdinalIgnoreCase);
+
+                var expectedCapSig = BuildCapabilitySignature(dev);
+                bool capabilitiesChanged = !string.Equals(_selectedDeviceCapabilitySignature, expectedCapSig, StringComparison.OrdinalIgnoreCase);
+
+                if (controlsNeedRebuild || capabilitiesChanged)
+                {
+                    RebuildSelectedDevicePanels();
+                }
+                else
+                {
+                    IsLangtuWireless24g = IsLangtuKeyboard && SelectedDevice.Model.ActiveTransport != TransportKind.Wired;
+                    RebuildSelectedDeviceMetrics();
+                    SyncSelectedDeviceControlsFromTelemetry();
+                    LoadRawConfigForSelected();
+                    RefreshSelectedDeviceCommand.RaiseCanExecuteChanged();
+                }
             }
             SyncIgnoredEndpoints();
         });
@@ -714,12 +732,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             IsLangtuWireless24g = false;
             RawConfigJson = "{}";
             RawEndpointsSummary = string.Empty;
+            _selectedDeviceCapabilitySignature = string.Empty;
             OnPropertyChanged(nameof(HasSelectedDevicePluginWindows));
             return;
         }
 
         var dev = SelectedDevice.Model;
         _engine.Catalog.Plugins.TryGetValue(dev.PluginId, out var plugin);
+        _selectedDeviceCapabilitySignature = BuildCapabilitySignature(dev);
 
         // Plugin Extension Windows for selected device
         if (plugin is not null)
@@ -736,7 +756,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSelectedDevicePluginWindows));
 
         // Localized controls
-        foreach (var ctrl in dev.Controls.Where(c => c.Kind is ControlKind.Toggle or ControlKind.Slider or ControlKind.Select or ControlKind.Button))
+        foreach (var ctrl in GetDisplayableControls(dev))
         {
             var localizedLabel = L.GetPluginText(plugin, $"switch.{ctrl.ControlId}.label", ctrl.Label);
             var localizedCtrl = new ControlDescriptor
@@ -769,6 +789,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LoadRawConfigForSelected();
         RebuildSelectedDeviceMetrics();
     }
+
+    private static IEnumerable<ControlDescriptor> GetDisplayableControls(LogicalDevice dev) =>
+        dev.Controls.Where(c => c.Kind is ControlKind.Toggle or ControlKind.Slider or ControlKind.Select or ControlKind.Button);
+
+    private static string BuildCapabilitySignature(LogicalDevice dev) =>
+        string.Join("|", dev.Capabilities.Select(c => c.Type).OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
 
     private static readonly IReadOnlyDictionary<string, string> ControlToMetricMap =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

@@ -45,6 +45,7 @@ public sealed class AtcEngine : IAsyncDisposable
 
         Database = new AtcDatabase(Paths.DatabasePath);
         Catalog = new PluginCatalog();
+        Catalog.Scan(Paths.PluginsDirectory);
         Broker = new DeviceBroker(Database, Catalog, hidEnumerator: hidEnumeratorOverride);
         Scheduler = new HostProcessScheduler(Paths, Broker);
         PowerExecutor = new SystemPowerExecutor { DryRun = dryRunPower };
@@ -147,6 +148,7 @@ public sealed class AtcEngine : IAsyncDisposable
     public async Task StartAsync(CancellationToken ct = default)
     {
         Catalog.Scan(Paths.PluginsDirectory);
+        Broker.HydrateCatalogMetadata();
         Scheduler.Start();
         Automation.Start();
         Gateway.Start();
@@ -166,6 +168,7 @@ public sealed class AtcEngine : IAsyncDisposable
     public async Task ReloadPluginsAsync(CancellationToken ct = default)
     {
         Catalog.Scan(Paths.PluginsDirectory);
+        Broker.HydrateCatalogMetadata();
         await Broker.ScanOnceAsync(ct).ConfigureAwait(false);
         await Gateway.BroadcastEventAsync("plugins.reloaded", new
         {

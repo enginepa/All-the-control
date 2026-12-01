@@ -41,7 +41,6 @@ public partial class App : System.Windows.Application
         }
 
         _engine = new AtcEngine(paths);
-        _engine.Catalog.Scan(paths.PluginsDirectory);
 
         _themeManager = new ThemeManager(paths.ThemesDirectory, _engine.Database);
         _themeManager.ApplyTheme(_themeManager.GetSavedOrDefaultThemeId(), persist: false);

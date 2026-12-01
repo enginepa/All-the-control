@@ -503,6 +503,59 @@ internal static class Program
                     Assert(Math.Abs(vm.SelectedDeviceControls.First(c => c.ControlId == "ac_charge_watts").NumericValue - 300) < 0.01, "ac_charge_watts must sync from live ac_in_chg_pow_max.");
                     Assert(vm.SelectedDeviceMetrics.First(m => m.Key == "ac_in_chg_pow_max").ValueWithUnit == "300 W", "Control metric ValueWithUnit must display '300 W'.");
 
+                    // Issue #2 regression test: cold-start historical DB device hydration + OnDeviceUpdated control rebuild
+                    var histDataDir = Path.Combine(Path.GetTempPath(), "atc_hist_ctrl_" + Guid.NewGuid().ToString("N")[..8]);
+                    try
+                    {
+                        var histPaths = new PortablePaths(AppContext.BaseDirectory, histDataDir, realPluginsDir, realLocalesDir);
+                        histPaths.EnsureDirectories();
+                        using (var seedDb = new ATC.Core.Storage.AtcDatabase(histPaths.DatabasePath))
+                        {
+                            seedDb.UpsertLogicalDevice(new LogicalDevice
+                            {
+                                LogicalDeviceId = "ecoflow.delta3:sn:HIST01",
+                                PluginId = "ecoflow.delta3",
+                                DeviceProfileId = "delta3",
+                                DisplayName = "EcoFlow DELTA 3 Historical",
+                                IsOnline = false,
+                                Status = DeviceStatus.Offline,
+                            });
+                        }
+
+                        var histEng = new AtcEngine(histPaths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+                        try
+                        {
+                            var histDev = histEng.Broker.GetDevice("ecoflow.delta3:sn:HIST01");
+                            Assert(histDev is not null && histDev.Capabilities.Count > 0 && histDev.Controls.Count >= 10,
+                                $"Historical device must hydrate Capabilities/Controls on cold AtcEngine ctor (got caps={histDev?.Capabilities.Count}, ctrls={histDev?.Controls.Count}).");
+
+                            using var histVm = new MainViewModel(histEng, themeMgr, loc);
+                            Assert(histVm.SelectedDevice is not null && histVm.SelectedDeviceControls.Count >= 10,
+                                $"First entry to ControlPage must render historical controls immediately (got {histVm.SelectedDeviceControls.Count}).");
+
+                            // Simulate selected device initially missing Controls/Capabilities, then receiving DeviceUpdated
+                            histDev!.Controls = [];
+                            histDev.Capabilities = [];
+                            var prevSel = histVm.SelectedDevice;
+                            histVm.SelectedDevice = null;
+                            histVm.SelectedDevice = prevSel;
+                            Assert(histVm.SelectedDeviceControls.Count == 0, "Sanity check: empty controls before update.");
+
+                            histEng.Broker.HydrateCatalogMetadata();
+                            PumpDispatcher(DispatcherPriority.ContextIdle);
+                            Assert(histVm.SelectedDeviceControls.Count >= 10,
+                                $"OnDeviceUpdated must rebuild empty SelectedDeviceControls automatically (got {histVm.SelectedDeviceControls.Count}).");
+                        }
+                        finally
+                        {
+                            histEng.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                        }
+                    }
+                    finally
+                    {
+                        try { Directory.Delete(histDataDir, recursive: true); } catch { }
+                    }
+
                     var pwd = new PowerCountdownWindow(_ => true)
                     {
                         WindowStartupLocation = WindowStartupLocation.Manual,
