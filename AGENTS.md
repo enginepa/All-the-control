@@ -7,7 +7,8 @@
 - **技术栈**：纯原生 C# (`.NET 8`) + WPF + `WPF-UI 4.0.2`（Windows 11 深色/浅色 Mica）。
 - **架构设计**：软件即基座，驱动即实例。`main\` 仅保留通用基座、双架构宿主进程、桌面 UI 框架与测试用 `SimulatedDemoAdapter`，所有硬件驱动与厂商扩展界面均以独立插件工程存放在同级 `..\plugins\` 中，由运行时动态加载。
 - **动态插件加载**：`ATC.Sdk` 提供 `PluginAssemblyLoadContext` 与 `PluginAssemblyLoader`；`ATC.Host.x64` / `ATC.Host.x86` 按 `manifest.json` 的 `entry_assembly` 动态加载外部驱动 `.dll`、扫描 `[AtcPlugin]` 并按架构解析 `native/x64` 或 `native/x86` 原生库；`ATC.App` 通过 `IPluginWindowHostContext` 与 `PluginWindowRegistry` 动态加载 `ui_windows[*].assembly` 中的 `[AtcPluginWindow]` 扩展窗口。
-- **分发方式**：绿色便携（Framework-Dependent，依托本机 .NET 8 Desktop Runtime，完整保留反射元数据），本地发布输出至 `publish/ATC-Portable/`。
+- **分发方式**：绿色便携（Framework-Dependent，依托本机 .NET 8 Desktop Runtime，完整保留反射元数据），本地发布脚本输出至 `publish/ATC-Portable/` 并可同步部署至 `D:\AppSuite\ATC-Portable`。
+- **界面信息架构**：一级导航包含设备总览（自定义分组选项卡、精简双操作卡片、`···` 溢出菜单与手动合并/拆分）、设备控制、支持设备（按品牌/按插件 Master-Detail 目录与插件统一扩展入口）、自动化与设置；驱动宿主实例监视器收纳于“设置 → 高级 / 开发者诊断”。
 - **托盘常驻与单实例唤醒**：基于原生 Win32 `Shell_NotifyIconW`（`NOTIFYICON_VERSION_4` + 确定性 `NIF_GUID`）+ 嵌入多分辨率标准 DIB32/PNG 图标 `src/ATC.App/Assets/atc.ico` + 自适应深浅色托盘菜单。关闭主窗口时释放 `MainWindow` 与 `MainViewModel`，后台常驻 `ATC.Core` 与托盘；二次启动通过命名事件 `EventWaitHandle` 直接唤醒并置顶已有主窗口。
 
 ```text
@@ -51,14 +52,17 @@ dotnet build D:\Project\allthecontrol\main\ATC.sln --no-restore -m:1 --disable-b
 # 2. 编译同级独立插件解决方案（产出各插件 bin/*.dll 与 ui/*.dll）
 dotnet build D:\Project\allthecontrol\plugins\ATC.Plugins.sln --no-restore -m:1 --disable-build-servers
 
-# 3. 运行全量 7 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
+# 3. 运行全量 9 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
 & 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll
 
-# 4. UI 逐页截图与可视树审计（14 张 PNG + ui_audit.json，预期输出 UI_CAPTURE_PASSED）
+# 4. UI 逐页截图与可视树审计（17 张 PNG + ui_audit.json，预期输出 UI_CAPTURE_PASSED）
 & 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --capture-ui <outputDir>
 
 # 5. 实机只读探测（自动向上探测同级 ..\plugins\ 并动态加载外部插件程序集）
 & 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --real-hardware-probe
+
+# 6. 发布最新绿色便携包并同步部署至日常运行目录（自动保留原 data/）
+& 'D:\Project\allthecontrol\main\scripts\publish-portable.ps1' -Configuration Release -NoRestore -DeployDir 'D:\AppSuite\ATC-Portable'
 ```
 
 ---
