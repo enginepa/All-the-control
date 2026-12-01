@@ -53,7 +53,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _gatewayErrorMessage = string.Empty;
 
     private string _newRuleName = string.Empty;
-    private string _newRuleDeviceId = "*";
+    private string _newRuleDeviceId = string.Empty;
     private string _newRuleMetricKey = "battery_percent";
     private ComparisonOp _newRuleOperator = ComparisonOp.Lte;
     private double _newRuleThreshold = 15;
@@ -466,10 +466,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         set
         {
             if (_isRebuildingAutomationOptions) return;
-            var normalized = string.IsNullOrWhiteSpace(value) ? "*" : value;
+            var normalized = (value ?? string.Empty).Trim();
+            if (AutomationTrigger.IsWildcardOrEmptyDevice(normalized))
+            {
+                normalized = string.Empty;
+            }
             if (SetField(ref _newRuleDeviceId, normalized))
             {
                 RefreshAutomationTriggerMetrics();
+                AddCustomPowerRuleCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -487,7 +492,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand StartInstanceCommand { get; }
     public AsyncRelayCommand StopInstanceCommand { get; }
     public AsyncRelayCommand RestartInstanceCommand { get; }
-    public RelayCommand AddUpsPresetsCommand { get; }
     public RelayCommand AddCustomPowerRuleCommand { get; }
     public RelayCommand ResetTokenCommand { get; }
     public RelayCommand CopyTokenCommand { get; }
@@ -570,7 +574,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             () => SelectedInstance is not null,
             OnAsyncCommandError);
 
-        AddUpsPresetsCommand = new RelayCommand(AddUpsPresets);
         AddCustomPowerRuleCommand = new RelayCommand(SaveAutomationRule);
         ResetTokenCommand = new RelayCommand(() =>
         {
@@ -1322,14 +1325,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(InstancesSummaryText));
     }
 
-    private void SyncAutomationRules()
+    public void SyncAutomationRules()
     {
         AutomationRules.Clear();
         foreach (var r in _engine.Automation.GetRules())
         {
             AutomationRules.Add(new AutomationRuleViewModel(
                 r,
-                rule => _engine.Automation.SaveRule(rule),
+                rule =>
+                {
+                    if (AutomationEngine.IsLegacyWildcardRule(rule))
+                    {
+                        rule.Enabled = false;
+                        StatusMessage = L["status.rule_legacy_wildcard_blocked"];
+                        BeginEditAutomationRule(rule);
+                        return;
+                    }
+                    _engine.Automation.SaveRule(rule);
+                },
                 ruleId =>
                 {
                     if (string.Equals(EditingRuleId, ruleId, StringComparison.OrdinalIgnoreCase))
@@ -2080,16 +2093,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             IsGlobalRefreshing = false;
         }
-    }
-
-    private void AddUpsPresets()
-    {
-        foreach (var preset in AutomationEngine.CreateUpsBatteryProtectionPresets("*"))
-        {
-            _engine.Automation.SaveRule(preset);
-        }
-        SyncAutomationRules();
-        StatusMessage = L["status.ups_presets_imported"];
     }
 
     private static void Dispatch(Action action)

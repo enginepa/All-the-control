@@ -16,18 +16,14 @@
                  Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                  Margin="0,4,0,16" />
 
-      <!-- One-click UPS Presets -->
-      <ui:CardControl Icon="{ui:SymbolIcon BatteryCharge24}" Margin="0,0,0,12">
-        <ui:CardControl.Header>
-          <StackPanel>
-            <TextBlock Text="{Binding L[automation.ups_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding L[automation.ups_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-          </StackPanel>
-        </ui:CardControl.Header>
-        <ui:Button Content="{Binding L[automation.ups_btn], Mode=OneWay}"
-                   Appearance="Primary"
-                   Command="{Binding AddUpsPresetsCommand}" />
-      </ui:CardControl>
+      <!-- No-device notice when no concrete device is available to bind -->
+      <ui:InfoBar Title="{Binding L[automation.unbound_device_badge], Mode=OneWay}"
+                  Message="{Binding L[automation.no_device_hint], Mode=OneWay}"
+                  Severity="Warning"
+                  IsOpen="True"
+                  IsClosable="False"
+                  Margin="0,0,0,12"
+                  Visibility="{Binding HasNoAutomationTriggerDevices, Converter={StaticResource BoolToVis}}" />
 
       <!-- Intuitive Rule Builder & Editor -->
       <ui:CardExpander IsExpanded="True" Margin="0,0,0,14">
@@ -279,12 +275,28 @@
             <ui:CardControl Margin="0,0,0,8">
               <ui:CardControl.Header>
                 <StackPanel Margin="0,0,12,0">
-                  <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                    <Border CornerRadius="4"
+                            Padding="6,1"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Background="#38F59E0B"
+                            BorderBrush="#D97706"
+                            BorderThickness="1"
+                            Visibility="{Binding RequiresDeviceBinding, Converter={StaticResource BoolToVis}}">
+                      <TextBlock Text="{Binding DataContext.L[automation.unbound_device_badge], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                 FontSize="10"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </Border>
+                  </StackPanel>
                   <TextBlock Text="{Binding SummaryText}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                 </StackPanel>
               </ui:CardControl.Header>
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <ui:ToggleSwitch IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                 IsEnabled="{Binding CanToggleEnabled, Mode=OneWay}"
                                  OnContent="{Binding DataContext.L[control.toggle_on], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
                                  OffContent="{Binding DataContext.L[control.toggle_off], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
                                  Margin="0,0,10,0" />

@@ -48,12 +48,24 @@ public sealed class AutomationRuleViewModel : ObservableObject
 
     public string Id => Model.Id;
     public string Name => Model.Name;
+    public bool RequiresDeviceBinding =>
+        AutomationTrigger.IsWildcardOrEmptyDevice(Model.Trigger?.DeviceId) ||
+        Model.Actions.Any(a =>
+            a.Kind is ActionKind.SetDeviceControl or ActionKind.RefreshDevice &&
+            AutomationTrigger.IsWildcardOrEmptyDevice(a.TargetDeviceId));
+    public bool CanToggleEnabled => !RequiresDeviceBinding;
 
     public bool Enabled
     {
         get => Model.Enabled;
         set
         {
+            if (value && RequiresDeviceBinding)
+            {
+                OnPropertyChanged();
+                _editAction?.Invoke(Model);
+                return;
+            }
             if (Model.Enabled != value)
             {
                 Model.Enabled = value;

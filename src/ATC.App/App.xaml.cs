@@ -178,7 +178,7 @@ public partial class App : System.Windows.Application
         {
             if (evt.Cancelled || evt.Executed)
             {
-                _countdownWindow?.Close();
+                _countdownWindow?.CompleteAndClose();
                 _countdownWindow = null;
                 return;
             }

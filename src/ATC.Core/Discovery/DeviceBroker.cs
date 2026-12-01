@@ -277,8 +277,14 @@ public sealed class DeviceBroker : IDisposable
                 {
                     continue;
                 }
-                if (existing.ActiveTransport == TransportKind.Ble && !grouped.ContainsKey(existing.LogicalDeviceId))
+                if (existing.ActiveTransport == TransportKind.Ble)
                 {
+                    if (grouped.ContainsKey(existing.LogicalDeviceId))
+                    {
+                        _bleMissCounts.TryRemove(existing.LogicalDeviceId, out _);
+                        continue;
+                    }
+
                     bool hostActive = IsHostActiveChecker?.Invoke(existing.LogicalDeviceId) ?? false;
                     if (hostActive)
                     {

@@ -592,20 +592,23 @@ public sealed partial class MainViewModel
         }
     }
 
+    public bool HasNoAutomationTriggerDevices => AutomationTriggerDevices.Count == 0;
+
     public void RefreshAutomationDeviceOptions()
     {
         var prevRebuilding = _isRebuildingAutomationOptions;
         _isRebuildingAutomationOptions = true;
         try
         {
-            var prevTrigDev = string.IsNullOrWhiteSpace(_newRuleDeviceId) ? "*" : _newRuleDeviceId;
+            var prevTrigDev = AutomationTrigger.IsWildcardOrEmptyDevice(_newRuleDeviceId)
+                ? string.Empty
+                : _newRuleDeviceId.Trim();
             AutomationTriggerDevices.Clear();
-            AutomationTriggerDevices.Add(new("*", L["automation.any_device"]));
             foreach (var d in Devices)
             {
                 AutomationTriggerDevices.Add(new(d.LogicalDeviceId, d.DisplayName));
             }
-            if (!string.Equals(prevTrigDev, "*", StringComparison.OrdinalIgnoreCase) &&
+            if (!string.IsNullOrWhiteSpace(prevTrigDev) &&
                 !AutomationTriggerDevices.Any(o => o.DeviceId.Equals(prevTrigDev, StringComparison.OrdinalIgnoreCase)))
             {
                 AutomationTriggerDevices.Add(new(prevTrigDev, prevTrigDev));
@@ -613,8 +616,10 @@ public sealed partial class MainViewModel
 
             var targetTrigDev = AutomationTriggerDevices
                 .FirstOrDefault(o => o.DeviceId.Equals(prevTrigDev, StringComparison.OrdinalIgnoreCase))?.DeviceId
-                ?? "*";
+                ?? AutomationTriggerDevices.FirstOrDefault()?.DeviceId
+                ?? string.Empty;
             RestoreStringSelection(ref _newRuleDeviceId, targetTrigDev, nameof(NewRuleDeviceId));
+            OnPropertyChanged(nameof(HasNoAutomationTriggerDevices));
         }
         finally
         {
@@ -641,19 +646,15 @@ public sealed partial class MainViewModel
             {
                 CollectDeviceMetrics(devCard.Model, metricsMap);
             }
-            else
+            else if (!string.IsNullOrWhiteSpace(_newRuleDeviceId))
             {
-                foreach (var d in Devices)
+                if (!string.IsNullOrWhiteSpace(prevKey))
                 {
-                    CollectDeviceMetrics(d.Model, metricsMap);
-                }
-                if (!metricsMap.ContainsKey("battery_percent"))
-                {
-                    metricsMap["battery_percent"] = ("battery_percent", "%");
+                    metricsMap[prevKey] = (prevKey, null);
                 }
             }
 
-            string? prefix = devCard?.DisplayName;
+            string prefix = devCard?.DisplayName ?? _newRuleDeviceId;
             foreach (var kv in metricsMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var unitSuffix = string.IsNullOrWhiteSpace(kv.Value.Unit) ? string.Empty : $" ({kv.Value.Unit})";
@@ -662,17 +663,18 @@ public sealed partial class MainViewModel
                 AutomationTriggerMetrics.Add(new AutomationMetricOption(kv.Key, label, full, kv.Value.Unit));
             }
 
-            if (!string.IsNullOrWhiteSpace(prevKey) &&
+            if (!string.IsNullOrWhiteSpace(prefix) &&
+                !string.IsNullOrWhiteSpace(prevKey) &&
                 !AutomationTriggerMetrics.Any(m => m.MetricKey.Equals(prevKey, StringComparison.OrdinalIgnoreCase)))
             {
-                var full = string.IsNullOrWhiteSpace(prefix) ? prevKey : $"{prefix}:{prevKey}";
+                var full = $"{prefix}:{prevKey}";
                 AutomationTriggerMetrics.Add(new AutomationMetricOption(prevKey, prevKey, full));
             }
 
             var targetKey = AutomationTriggerMetrics
                 .FirstOrDefault(m => m.MetricKey.Equals(prevKey, StringComparison.OrdinalIgnoreCase))?.MetricKey
                 ?? AutomationTriggerMetrics.FirstOrDefault()?.MetricKey
-                ?? "battery_percent";
+                ?? string.Empty;
             RestoreStringSelection(ref _newRuleMetricKey, targetKey, nameof(NewRuleMetricKey));
         }
         finally
@@ -777,11 +779,25 @@ public sealed partial class MainViewModel
 
     public void BeginEditAutomationRule(AutomationRule rule)
     {
+        bool wasLegacyWildcard = ATC.Core.Automation.AutomationEngine.IsLegacyWildcardRule(rule);
         EditingRuleId = rule.Id;
-        _editingRuleOriginalEnabled = rule.Enabled;
+        _editingRuleOriginalEnabled = wasLegacyWildcard ? true : rule.Enabled;
         NewRuleName = rule.Name;
-        NewRuleDeviceId = string.IsNullOrWhiteSpace(rule.Trigger.DeviceId) ? "*" : rule.Trigger.DeviceId;
+        var resolvedDevId = AutomationTrigger.IsWildcardOrEmptyDevice(rule.Trigger.DeviceId)
+            ? (AutomationTriggerDevices.FirstOrDefault()?.DeviceId ?? string.Empty)
+            : rule.Trigger.DeviceId.Trim();
+        if (!string.IsNullOrWhiteSpace(resolvedDevId) &&
+            !AutomationTriggerDevices.Any(o => o.DeviceId.Equals(resolvedDevId, StringComparison.OrdinalIgnoreCase)))
+        {
+            AutomationTriggerDevices.Add(new(resolvedDevId, rule.Trigger.DeviceName ?? resolvedDevId));
+            OnPropertyChanged(nameof(HasNoAutomationTriggerDevices));
+        }
+        NewRuleDeviceId = resolvedDevId;
         NewRuleMetricKey = string.IsNullOrWhiteSpace(rule.Trigger.MetricKey) ? "battery_percent" : rule.Trigger.MetricKey;
+        if (wasLegacyWildcard)
+        {
+            StatusMessage = L["status.rule_legacy_wildcard_blocked"];
+        }
         NewRuleOperator = rule.Trigger.Operator;
         NewRuleThreshold = rule.Trigger.Threshold;
         NewRuleSustained = rule.SustainedSeconds;
@@ -888,6 +904,16 @@ public sealed partial class MainViewModel
 
     public void SaveAutomationRule()
     {
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(NewRuleDeviceId))
+        {
+            StatusMessage = L["status.rule_device_required"];
+            return;
+        }
+
+        var concreteDeviceId = NewRuleDeviceId.Trim();
+        var concreteDeviceName = ResolveDeviceDisplayName(concreteDeviceId);
+        var concreteMetricKey = string.IsNullOrWhiteSpace(NewRuleMetricKey) ? "battery_percent" : NewRuleMetricKey.Trim();
+
         bool isUpdate = IsEditingRule;
         var ruleId = isUpdate ? EditingRuleId! : Guid.NewGuid().ToString("N")[..10];
         var ruleName = string.IsNullOrWhiteSpace(NewRuleName) ? L["automation.default_rule_fallback"] : NewRuleName.Trim();
@@ -905,6 +931,11 @@ public sealed partial class MainViewModel
         AutomationAction action;
         if (_selectedRuleActionKind == ActionKind.SetDeviceControl && _selectedActionTargetControl is { } ctrl)
         {
+            if (AutomationTrigger.IsWildcardOrEmptyDevice(SelectedActionTargetDeviceId))
+            {
+                StatusMessage = L["status.rule_target_device_required"];
+                return;
+            }
             object? val = ctrl.Kind switch
             {
                 ControlKind.Toggle => ActionControlBoolValue,
@@ -917,7 +948,7 @@ public sealed partial class MainViewModel
             action = new AutomationAction
             {
                 Kind = ActionKind.SetDeviceControl,
-                TargetDeviceId = string.IsNullOrWhiteSpace(SelectedActionTargetDeviceId) ? "*" : SelectedActionTargetDeviceId,
+                TargetDeviceId = SelectedActionTargetDeviceId.Trim(),
                 Capability = ctrl.Capability,
                 ControlId = ctrl.ControlId,
                 Payload = new Dictionary<string, object?> { [ctrl.ControlId] = val },
@@ -932,7 +963,7 @@ public sealed partial class MainViewModel
                 Kind = ActionKind.Notify,
                 NotificationTitle = string.IsNullOrWhiteSpace(NewRuleNotifyTitle) ? ruleName : NewRuleNotifyTitle.Trim(),
                 NotificationMessage = string.IsNullOrWhiteSpace(NewRuleNotifyMessage)
-                    ? $"{NewRuleMetricKey} {FormatOperatorSymbol(NewRuleOperator)} {NewRuleThreshold}"
+                    ? $"{concreteDeviceName}:{concreteMetricKey} {FormatOperatorSymbol(NewRuleOperator)} {NewRuleThreshold}"
                     : NewRuleNotifyMessage.Trim(),
                 PlaySound = NewRulePlaySound,
             };
@@ -957,8 +988,10 @@ public sealed partial class MainViewModel
             Trigger = new AutomationTrigger
             {
                 Kind = TriggerKind.TelemetryThreshold,
-                DeviceId = string.IsNullOrWhiteSpace(NewRuleDeviceId) ? "*" : NewRuleDeviceId.Trim(),
-                MetricKey = string.IsNullOrWhiteSpace(NewRuleMetricKey) ? "battery_percent" : NewRuleMetricKey.Trim(),
+                DeviceId = concreteDeviceId,
+                DeviceName = concreteDeviceName,
+                MetricKey = concreteMetricKey,
+                MetricBinding = AutomationTrigger.FormatMetricBinding(concreteDeviceName, concreteMetricKey),
                 Operator = NewRuleOperator,
                 Threshold = NewRuleThreshold,
             },
@@ -983,7 +1016,7 @@ public sealed partial class MainViewModel
         string trig;
         if (rule.Trigger.Kind == TriggerKind.TelemetryThreshold)
         {
-            var devName = ResolveDeviceDisplayName(rule.Trigger.DeviceId);
+            var devName = ResolveDeviceDisplayName(rule.Trigger.DeviceId, rule.Trigger.DeviceName);
             var metricLabel = ResolveLocalizedMetricName(rule.Trigger.DeviceId, rule.Trigger.MetricKey);
             var target = $"{devName}:{metricLabel}";
             trig = L.Format("automation.summary_telemetry_fmt",
@@ -1041,11 +1074,12 @@ public sealed partial class MainViewModel
         return L.Format("automation.summary_control_fmt", ("target", $"{devName}:{ctrlLabel}"), ("val", valStr));
     }
 
-    private string ResolveDeviceDisplayName(string? deviceId)
+    private string ResolveDeviceDisplayName(string? deviceId, string? fallbackName = null)
     {
-        if (string.IsNullOrWhiteSpace(deviceId) || deviceId == "*") return L["automation.any_device"];
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(deviceId)) return L["automation.unbound_device_label"];
         var card = Devices.FirstOrDefault(d => d.LogicalDeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase));
-        return card?.DisplayName ?? deviceId;
+        if (card is not null) return card.DisplayName;
+        return !string.IsNullOrWhiteSpace(fallbackName) ? fallbackName : deviceId!;
     }
 
     private string ResolveLocalizedMetricName(string? deviceId, string metricKey)

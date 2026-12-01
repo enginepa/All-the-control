@@ -42,11 +42,31 @@ public enum PowerActionKind
 public sealed class AutomationTrigger
 {
     public TriggerKind Kind { get; set; } = TriggerKind.TelemetryThreshold;
-    public string? DeviceId { get; set; } // null or "*" matches any device
+    public string DeviceId { get; set; } = string.Empty;
+    public string? DeviceName { get; set; }
     public string MetricKey { get; set; } = "battery_percent";
+    public string? MetricBinding { get; set; }
     public ComparisonOp Operator { get; set; } = ComparisonOp.Lte;
     public double Threshold { get; set; }
     public string? EventName { get; set; } // e.g., online, offline, standby, disconnected
+
+    public static bool IsWildcardOrEmptyDevice(string? deviceId) =>
+        string.IsNullOrWhiteSpace(deviceId) || deviceId.Trim() == "*";
+
+    public static string FormatMetricBinding(string deviceName, string metricKey) =>
+        $"{deviceName.Trim()}:{metricKey.Trim()}";
+
+    public static bool TryParseMetricBinding(string? binding, out string deviceName, out string metricKey)
+    {
+        deviceName = string.Empty;
+        metricKey = string.Empty;
+        if (string.IsNullOrWhiteSpace(binding)) return false;
+        int idx = binding.LastIndexOf(':');
+        if (idx <= 0 || idx >= binding.Length - 1) return false;
+        deviceName = binding[..idx].Trim();
+        metricKey = binding[(idx + 1)..].Trim();
+        return !string.IsNullOrWhiteSpace(deviceName) && !string.IsNullOrWhiteSpace(metricKey);
+    }
 }
 
 public sealed class AutomationCondition

@@ -686,14 +686,73 @@ internal static class UiCaptureRunner
         vm.SelectedDeviceGroup = vm.DeviceGroups.FirstOrDefault();
         vm.ApplyDeviceGroupFilter();
 
-        // Seed Automation presets & sample execution log
-        vm.AddUpsPresetsCommand.Execute(null);
+        // Seed concrete device-bound Automation rules (DeviceName:MetricKey) & sample execution log
+        engine.Automation.SaveRule(new AutomationRule
+        {
+            Id = "demo_ecoflow_low_battery_warn",
+            Name = "EcoFlow 低电量预警 (<= 20% 提醒)",
+            Enabled = true,
+            Trigger = new AutomationTrigger
+            {
+                Kind = TriggerKind.TelemetryThreshold,
+                DeviceId = ecoDev.LogicalDeviceId,
+                DeviceName = ecoDev.DisplayName,
+                MetricKey = "battery_percent",
+                MetricBinding = AutomationTrigger.FormatMetricBinding(ecoDev.DisplayName, "battery_percent"),
+                Operator = ComparisonOp.Lte,
+                Threshold = 20,
+            },
+            Conditions = [new AutomationCondition { Field = "charging", Operator = ComparisonOp.Eq, ExpectedValue = "false" }],
+            Actions =
+            [
+                new AutomationAction
+                {
+                    Kind = ActionKind.Notify,
+                    NotificationTitle = "EcoFlow 电源电量过低警告",
+                    NotificationMessage = "EcoFlow DELTA 3 电量低于 20% 且未处于充电状态，请注意保存工作。",
+                    PlaySound = true,
+                },
+            ],
+            Hysteresis = 5,
+            SustainedSeconds = 10,
+            CooldownSeconds = 300,
+        });
+        engine.Automation.SaveRule(new AutomationRule
+        {
+            Id = "demo_ecoflow_critical_shutdown",
+            Name = "EcoFlow 极低电量自动关机保护 (<= 10% 倒计时 60s)",
+            Enabled = true,
+            Trigger = new AutomationTrigger
+            {
+                Kind = TriggerKind.TelemetryThreshold,
+                DeviceId = ecoDev.LogicalDeviceId,
+                DeviceName = ecoDev.DisplayName,
+                MetricKey = "battery_percent",
+                MetricBinding = AutomationTrigger.FormatMetricBinding(ecoDev.DisplayName, "battery_percent"),
+                Operator = ComparisonOp.Lte,
+                Threshold = 10,
+            },
+            Conditions = [new AutomationCondition { Field = "charging", Operator = ComparisonOp.Eq, ExpectedValue = "false" }],
+            Actions =
+            [
+                new AutomationAction
+                {
+                    Kind = ActionKind.SystemPower,
+                    PowerAction = PowerActionKind.Shutdown,
+                    CountdownSeconds = 60,
+                },
+            ],
+            Hysteresis = 5,
+            SustainedSeconds = 20,
+            CooldownSeconds = 600,
+        });
+        vm.SyncAutomationRules();
         vm.AutomationLogs.Insert(0, new AutomationExecutionRecord
         {
-            RuleId = "ups-warn-20",
-            RuleName = "UPS 低电量预警 (20%)",
+            RuleId = "demo_ecoflow_low_battery_warn",
+            RuleName = "EcoFlow 低电量预警 (<= 20% 提醒)",
             TriggerDeviceId = ecoDev.LogicalDeviceId,
-            Summary = "battery_percent=19 (Lte 20) -> Notify(UPS 电量偏低)",
+            Summary = "EcoFlow DELTA 3:battery_percent=19 (Lte 20) -> Notify(EcoFlow 电源电量过低警告)",
             ExecutedAtUtc = now.AddMinutes(-12),
         });
 

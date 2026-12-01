@@ -49,8 +49,28 @@ public sealed class AutomationEngine : IDisposable
         _power = power;
         foreach (var rule in _db.LoadAutomationRules())
         {
+            if (IsLegacyWildcardRule(rule))
+            {
+                if (rule.Enabled)
+                {
+                    rule.Enabled = false;
+                    _db.UpsertAutomationRule(rule);
+                }
+            }
             _rules[rule.Id] = rule;
         }
+    }
+
+    public static bool IsLegacyWildcardRule(AutomationRule? rule)
+    {
+        if (rule?.Trigger is null) return true;
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(rule.Trigger.DeviceId))
+        {
+            return true;
+        }
+        return rule.Actions.Any(a =>
+            a.Kind is ActionKind.SetDeviceControl or ActionKind.RefreshDevice &&
+            AutomationTrigger.IsWildcardOrEmptyDevice(a.TargetDeviceId));
     }
 
     public void Start()
@@ -80,6 +100,78 @@ public sealed class AutomationEngine : IDisposable
 
     public void SaveRule(AutomationRule rule)
     {
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentNullException.ThrowIfNull(rule.Trigger);
+
+        // Allow resolving DeviceId from "DeviceName:MetricKey" binding if caller provided MetricBinding
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(rule.Trigger.DeviceId) &&
+            AutomationTrigger.TryParseMetricBinding(rule.Trigger.MetricBinding, out var parsedDevName, out var parsedMetric))
+        {
+            var matched = _latestDevices.Values.FirstOrDefault(d =>
+                string.Equals(d.DisplayName, parsedDevName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(d.LogicalDeviceId, parsedDevName, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null)
+            {
+                rule.Trigger.DeviceId = matched.LogicalDeviceId;
+                rule.Trigger.DeviceName = matched.DisplayName;
+                if (string.IsNullOrWhiteSpace(rule.Trigger.MetricKey))
+                {
+                    rule.Trigger.MetricKey = parsedMetric;
+                }
+            }
+        }
+
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(rule.Trigger.DeviceId))
+        {
+            throw new ArgumentException("自动化规则必须绑定到具体设备，禁止使用 \"*\" 通配设备。", nameof(rule));
+        }
+
+        rule.Trigger.DeviceId = rule.Trigger.DeviceId.Trim();
+
+        if (rule.Trigger.Kind == TriggerKind.TelemetryThreshold)
+        {
+            if (string.IsNullOrWhiteSpace(rule.Trigger.MetricKey) &&
+                AutomationTrigger.TryParseMetricBinding(rule.Trigger.MetricBinding, out _, out var extractedMetric))
+            {
+                rule.Trigger.MetricKey = extractedMetric;
+            }
+            if (string.IsNullOrWhiteSpace(rule.Trigger.MetricKey))
+            {
+                throw new ArgumentException("遥测触发规则必须指定有效的遥测指标键。", nameof(rule));
+            }
+            rule.Trigger.MetricKey = rule.Trigger.MetricKey.Trim();
+
+            if (string.IsNullOrWhiteSpace(rule.Trigger.DeviceName))
+            {
+                if (_latestDevices.TryGetValue(rule.Trigger.DeviceId, out var knownDev) &&
+                    !string.IsNullOrWhiteSpace(knownDev.DisplayName))
+                {
+                    rule.Trigger.DeviceName = knownDev.DisplayName;
+                }
+                else if (AutomationTrigger.TryParseMetricBinding(rule.Trigger.MetricBinding, out var bindingDevName, out _))
+                {
+                    rule.Trigger.DeviceName = bindingDevName;
+                }
+                else
+                {
+                    rule.Trigger.DeviceName = rule.Trigger.DeviceId;
+                }
+            }
+            rule.Trigger.MetricBinding = AutomationTrigger.FormatMetricBinding(rule.Trigger.DeviceName, rule.Trigger.MetricKey);
+        }
+
+        foreach (var act in rule.Actions)
+        {
+            if (act.Kind is ActionKind.SetDeviceControl or ActionKind.RefreshDevice)
+            {
+                if (AutomationTrigger.IsWildcardOrEmptyDevice(act.TargetDeviceId))
+                {
+                    throw new ArgumentException("设备控制动作必须指定具体的目标设备，禁止使用 \"*\" 通配目标。", nameof(rule));
+                }
+                act.TargetDeviceId = act.TargetDeviceId!.Trim();
+            }
+        }
+
         _rules[rule.Id] = rule;
         ResetRuleState(rule.Id);
         _db.UpsertAutomationRule(rule);
@@ -129,7 +221,7 @@ public sealed class AutomationEngine : IDisposable
             var now = DateTimeOffset.UtcNow;
             foreach (var rule in _rules.Values.Where(r => r.Enabled && r.Trigger.Kind == TriggerKind.DeviceEvent))
             {
-                if (!MatchesTargetDevice(rule.Trigger.DeviceId, device.LogicalDeviceId))
+                if (!MatchesTargetDevice(rule.Trigger, device))
                 {
                     continue;
                 }
@@ -177,12 +269,13 @@ public sealed class AutomationEngine : IDisposable
             var now = DateTimeOffset.UtcNow;
             foreach (var rule in _rules.Values.Where(r => r.Enabled && r.Trigger.Kind == TriggerKind.TelemetryThreshold))
             {
-                if (!MatchesTargetDevice(rule.Trigger.DeviceId, device.LogicalDeviceId))
+                if (!MatchesTargetDevice(rule.Trigger, device))
                 {
                     continue;
                 }
 
-                var metric = telemetry.TryGetMetric(rule.Trigger.MetricKey);
+                var effectiveMetricKey = ResolveEffectiveMetricKey(rule.Trigger);
+                var metric = telemetry.TryGetMetric(effectiveMetricKey);
                 var val = metric?.AsDouble();
                 if (!val.HasValue)
                 {
@@ -228,10 +321,13 @@ public sealed class AutomationEngine : IDisposable
                     continue;
                 }
 
+                var bindingLabel = AutomationTrigger.FormatMetricBinding(
+                    string.IsNullOrWhiteSpace(device.DisplayName) ? device.LogicalDeviceId : device.DisplayName,
+                    effectiveMetricKey);
                 await ExecuteRuleActionsAsync(
                     rule,
                     device,
-                    $"{rule.Trigger.MetricKey}={val.Value} ({rule.Trigger.Operator} {rule.Trigger.Threshold})",
+                    $"{bindingLabel}={val.Value} ({rule.Trigger.Operator} {rule.Trigger.Threshold})",
                     now,
                     ct).ConfigureAwait(false);
 
@@ -253,10 +349,18 @@ public sealed class AutomationEngine : IDisposable
         {
             return false;
         }
+        if (IsLegacyWildcardRule(rule))
+        {
+            return false;
+        }
         var dev = (!string.IsNullOrWhiteSpace(targetDeviceId) && _latestDevices.TryGetValue(targetDeviceId, out var explicitDev))
             ? explicitDev
-            : _latestDevices.Values.FirstOrDefault(d => MatchesTargetDevice(rule.Trigger.DeviceId, d.LogicalDeviceId))
-              ?? new LogicalDevice { LogicalDeviceId = targetDeviceId ?? "*", DisplayName = "Manual Test" };
+            : _latestDevices.Values.FirstOrDefault(d => MatchesTargetDevice(rule.Trigger, d))
+              ?? new LogicalDevice
+              {
+                  LogicalDeviceId = targetDeviceId ?? rule.Trigger.DeviceId,
+                  DisplayName = string.IsNullOrWhiteSpace(rule.Trigger.DeviceName) ? rule.Trigger.DeviceId : rule.Trigger.DeviceName,
+              };
 
         await ExecuteRuleActionsAsync(rule, dev, "manual_test", DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
         return true;
@@ -414,9 +518,38 @@ public sealed class AutomationEngine : IDisposable
         return true;
     }
 
-    private static bool MatchesTargetDevice(string? pattern, string deviceId) =>
-        string.IsNullOrWhiteSpace(pattern) || pattern == "*" ||
-        string.Equals(pattern, deviceId, StringComparison.OrdinalIgnoreCase);
+    private static string ResolveEffectiveMetricKey(AutomationTrigger trigger)
+    {
+        if (!string.IsNullOrWhiteSpace(trigger.MetricKey))
+        {
+            return trigger.MetricKey.Trim();
+        }
+        if (AutomationTrigger.TryParseMetricBinding(trigger.MetricBinding, out _, out var parsedMetric))
+        {
+            return parsedMetric;
+        }
+        return string.Empty;
+    }
+
+    private static bool MatchesTargetDevice(AutomationTrigger trigger, LogicalDevice device)
+    {
+        if (AutomationTrigger.IsWildcardOrEmptyDevice(trigger.DeviceId))
+        {
+            return false;
+        }
+        if (!string.Equals(trigger.DeviceId.Trim(), device.LogicalDeviceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (trigger.Kind == TriggerKind.TelemetryThreshold &&
+            AutomationTrigger.TryParseMetricBinding(trigger.MetricBinding, out _, out var boundMetric) &&
+            !string.IsNullOrWhiteSpace(trigger.MetricKey) &&
+            !string.Equals(boundMetric, trigger.MetricKey.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        return true;
+    }
 
     private static bool CompareNumeric(double val, ComparisonOp op, double threshold) => op switch
     {
@@ -438,84 +571,6 @@ public sealed class AutomationEngine : IDisposable
             ComparisonOp.Gt or ComparisonOp.Gte => val < threshold - h,
             _ => !CompareNumeric(val, op, threshold),
         };
-    }
-
-    public static List<AutomationRule> CreateUpsBatteryProtectionPresets(string deviceId = "*")
-    {
-        return
-        [
-            new AutomationRule
-            {
-                Id = "preset_ups_low_battery_warn",
-                Name = "电源低电量预警 (<= 20% 提醒)",
-                Enabled = true,
-                Trigger = new AutomationTrigger
-                {
-                    Kind = TriggerKind.TelemetryThreshold,
-                    DeviceId = deviceId,
-                    MetricKey = "battery_percent",
-                    Operator = ComparisonOp.Lte,
-                    Threshold = 20,
-                },
-                Conditions =
-                [
-                    new AutomationCondition
-                    {
-                        Field = "charging",
-                        Operator = ComparisonOp.Eq,
-                        ExpectedValue = "false",
-                    },
-                ],
-                Actions =
-                [
-                    new AutomationAction
-                    {
-                        Kind = ActionKind.Notify,
-                        NotificationTitle = "电源电量过低警告",
-                        NotificationMessage = "当前电源电量低于 20% 且未处于充电状态，请注意保存工作。",
-                        PlaySound = true,
-                    },
-                ],
-                Hysteresis = 5,
-                SustainedSeconds = 10,
-                CooldownSeconds = 300,
-            },
-            new AutomationRule
-            {
-                Id = "preset_ups_critical_shutdown",
-                Name = "电源极低电量自动关机保护 (<= 10% 倒计时 60s)",
-                Enabled = true,
-                Trigger = new AutomationTrigger
-                {
-                    Kind = TriggerKind.TelemetryThreshold,
-                    DeviceId = deviceId,
-                    MetricKey = "battery_percent",
-                    Operator = ComparisonOp.Lte,
-                    Threshold = 10,
-                },
-                Conditions =
-                [
-                    new AutomationCondition
-                    {
-                        Field = "charging",
-                        Operator = ComparisonOp.Eq,
-                        ExpectedValue = "false",
-                    },
-                ],
-                Actions =
-                [
-                    new AutomationAction
-                    {
-                        Kind = ActionKind.SystemPower,
-                        PowerAction = PowerActionKind.Shutdown,
-                        CountdownSeconds = 60,
-                    },
-                ],
-                Hysteresis = 5,
-                SustainedSeconds = 20,
-                CooldownSeconds = 600,
-            },
-        ];
     }
 
     public void Dispose()

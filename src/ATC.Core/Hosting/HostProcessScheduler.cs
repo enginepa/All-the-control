@@ -89,12 +89,22 @@ public sealed class HostProcessScheduler : IAsyncDisposable
 
     public bool IsDeviceActive(string logicalDeviceId)
     {
-        if (!_deviceToInstance.TryGetValue(logicalDeviceId, out var iid) ||
-            !_instances.TryGetValue(iid, out var inst))
+        if (string.IsNullOrWhiteSpace(logicalDeviceId) ||
+            !_deviceToInstance.TryGetValue(logicalDeviceId, out var iid) ||
+            !_instances.TryGetValue(iid, out var inst) ||
+            !inst.Devices.ContainsKey(logicalDeviceId))
         {
             return false;
         }
-        return inst.State == "running" && inst.Process is { HasExited: false };
+
+        if (inst.State == "starting")
+        {
+            return inst.Process is null || !inst.Process.HasExited;
+        }
+
+        return inst.State == "running" &&
+               inst.Process is { HasExited: false } &&
+               inst.DeviceStatus is DeviceStatus.Online or DeviceStatus.Standby;
     }
 
     public void Start()

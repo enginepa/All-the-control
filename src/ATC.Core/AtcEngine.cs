@@ -95,6 +95,7 @@ public sealed class AtcEngine : IAsyncDisposable
 
     private void WireInternalEvents()
     {
+        Broker.IsHostActiveChecker = Scheduler.IsDeviceActive;
         Broker.OnDeviceBecameActiveAsync = async (dev, plugin) =>
         {
             await Scheduler.HandleDeviceActiveAsync(dev, plugin).ConfigureAwait(false);

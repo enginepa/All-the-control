@@ -130,6 +130,9 @@ internal static class Program
             await TestAutomationUpgradeSettingsExpansionAndLiveSyncAsync(engine, wsPort, realPluginsDir, realLocalesDir);
             Log("[PASS] Test 11: Automation cascading builder + rule edit/debounce reset (#10) + Gateway master switch + 5 backdrops + desktop settings (#11) + full i18n + ThemeChanged + WS ClientCountChanged (#16).");
 
+            await TestStrictDeviceBindingAndBleHostActiveCheckerAsync(engine, realPluginsDir, realLocalesDir);
+            Log("[PASS] Test 12: Strict DeviceName:MetricKey automation isolation & legacy wildcard disable (#4) + BLE IsHostActiveChecker wiring (#5).");
+
             Log("DOTNET_ALL_TESTS_PASSED");
             return 0;
         }
@@ -488,7 +491,12 @@ internal static class Program
                         try { Directory.Delete(histDataDir, recursive: true); } catch { }
                     }
 
-                    var pwd = new PowerCountdownWindow(_ => true)
+                    var cancelledByCloseIds = new List<string>();
+                    var pwd = new PowerCountdownWindow(id =>
+                    {
+                        cancelledByCloseIds.Add(id);
+                        return true;
+                    })
                     {
                         WindowStartupLocation = WindowStartupLocation.Manual,
                         Left = -20000,
@@ -502,11 +510,40 @@ internal static class Program
                         Action = PowerActionKind.Hibernate,
                         RemainingSeconds = 45,
                         DryRun = true,
-                        Reason = "battery <= 15%",
+                        Reason = "EcoFlow DELTA 3:battery_percent <= 15%",
                     });
                     pwd.Show();
                     PumpDispatcher(DispatcherPriority.Background);
                     pwd.Close();
+                    Assert(cancelledByCloseIds.Count == 1 && cancelledByCloseIds[0] == "t1" && pwd.WasCancelledByClose,
+                        $"Closing PowerCountdownWindow while active must safely cancel countdown once (count={cancelledByCloseIds.Count}, flag={pwd.WasCancelledByClose}).");
+
+                    int spuriousCancelCount = 0;
+                    var pwdDone = new PowerCountdownWindow(_ =>
+                    {
+                        spuriousCancelCount++;
+                        return true;
+                    })
+                    {
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -20000,
+                        Top = -20000,
+                        ShowActivated = false,
+                    };
+                    pwdDone.UpdateCountdown(new PowerCountdownEvent
+                    {
+                        RequestId = "t2",
+                        RuleName = "TestDone",
+                        Action = PowerActionKind.Shutdown,
+                        RemainingSeconds = 5,
+                        DryRun = true,
+                        Reason = "done",
+                    });
+                    pwdDone.Show();
+                    PumpDispatcher(DispatcherPriority.Background);
+                    pwdDone.CompleteAndClose();
+                    Assert(spuriousCancelCount == 0 && !pwdDone.WasCancelledByClose,
+                        "CompleteAndClose must not spuriously invoke user cancel callback.");
                     win.Close();
                 }
                 finally
@@ -1363,6 +1400,277 @@ internal static class Program
         }
     }
 
+    private static async Task TestStrictDeviceBindingAndBleHostActiveCheckerAsync(
+        AtcEngine liveEngine,
+        string realPluginsDir,
+        string realLocalesDir)
+    {
+        // --- Issue #5A: Verify AtcEngine wires Broker.IsHostActiveChecker to Scheduler.IsDeviceActive ---
+        Assert(liveEngine.Broker.IsHostActiveChecker is not null,
+            "AtcEngine.WireInternalEvents must wire DeviceBroker.IsHostActiveChecker.");
+        Assert(liveEngine.Broker.IsHostActiveChecker!("sim.x64_kb:wired:A"),
+            "IsHostActiveChecker must return true for running & Online host instance.");
+        Assert(!liveEngine.Broker.IsHostActiveChecker!("nonexistent:device:id"),
+            "IsHostActiveChecker must return false for unknown/inactive device.");
+
+        var tempData = Path.Combine(Path.GetTempPath(), "atc_t12_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempData);
+        try
+        {
+            var paths = new PortablePaths(AppContext.BaseDirectory, tempData, realPluginsDir, realLocalesDir);
+            await using var eng = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+
+            // --- Issue #4A: SaveRule must reject wildcard "*" or empty DeviceId & "*" control target ---
+            bool rejectedWildcardTrigger = false;
+            try
+            {
+                eng.Automation.SaveRule(new AutomationRule
+                {
+                    Id = "bad_wildcard_rule",
+                    Name = "Bad Wildcard",
+                    Enabled = true,
+                    Trigger = new AutomationTrigger { DeviceId = "*", MetricKey = "battery_percent", Operator = ComparisonOp.Lte, Threshold = 20 },
+                    Actions = [new AutomationAction { Kind = ActionKind.Notify, NotificationTitle = "X" }],
+                });
+            }
+            catch (ArgumentException) { rejectedWildcardTrigger = true; }
+            Assert(rejectedWildcardTrigger, "AutomationEngine.SaveRule must reject '*' wildcard Trigger.DeviceId.");
+
+            bool rejectedEmptyTrigger = false;
+            try
+            {
+                eng.Automation.SaveRule(new AutomationRule
+                {
+                    Id = "bad_empty_rule",
+                    Name = "Bad Empty",
+                    Enabled = true,
+                    Trigger = new AutomationTrigger { DeviceId = "   ", MetricKey = "battery_percent", Operator = ComparisonOp.Lte, Threshold = 20 },
+                    Actions = [new AutomationAction { Kind = ActionKind.Notify, NotificationTitle = "X" }],
+                });
+            }
+            catch (ArgumentException) { rejectedEmptyTrigger = true; }
+            Assert(rejectedEmptyTrigger, "AutomationEngine.SaveRule must reject empty Trigger.DeviceId.");
+
+            bool rejectedWildcardAction = false;
+            try
+            {
+                eng.Automation.SaveRule(new AutomationRule
+                {
+                    Id = "bad_wildcard_action",
+                    Name = "Bad Control Action",
+                    Enabled = true,
+                    Trigger = new AutomationTrigger { DeviceId = "ecoflow.delta3:sn:T12", DeviceName = "EcoFlow DELTA 3", MetricKey = "battery_percent", Operator = ComparisonOp.Lte, Threshold = 20 },
+                    Actions = [new AutomationAction { Kind = ActionKind.SetDeviceControl, TargetDeviceId = "*", Capability = "lighting", ControlId = "brightness" }],
+                });
+            }
+            catch (ArgumentException) { rejectedWildcardAction = true; }
+            Assert(rejectedWildcardAction, "AutomationEngine.SaveRule must reject '*' wildcard Action.TargetDeviceId.");
+
+            // --- Issue #4B: Strict DeviceName:MetricKey isolation between EcoFlow, Mouse, and Keyboard ---
+            var now = DateTimeOffset.UtcNow;
+            var ecoPlugin = eng.Catalog.Plugins["ecoflow.delta3"];
+            var inphicPlugin = eng.Catalog.Plugins["inphic.mouse"];
+            var langtuPlugin = eng.Catalog.Plugins["langtu.l1"];
+
+            var ecoDev = new LogicalDevice
+            {
+                LogicalDeviceId = "ecoflow.delta3:sn:T12ECO",
+                PluginId = "ecoflow.delta3",
+                DeviceProfileId = "delta3",
+                DisplayName = "EcoFlow DELTA 3",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Ble,
+                Capabilities = ecoPlugin.GetEffectiveCapabilities("delta3"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(ecoPlugin.GetEffectiveCapabilities("delta3")),
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 95,
+                    Charging = false,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 95, Unit = "%", UpdatedAtUtc = now },
+                        ["charging"] = new() { Key = "charging", Value = false, UpdatedAtUtc = now },
+                    },
+                },
+            };
+            var mouseDev = new LogicalDevice
+            {
+                LogicalDeviceId = "inphic.mouse:hw:T12MOUSE",
+                PluginId = "inphic.mouse",
+                DeviceProfileId = "in9_pro",
+                DisplayName = "INPHIC IN9 PRO",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Dongle24G,
+                Capabilities = inphicPlugin.GetEffectiveCapabilities("in9_pro"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(inphicPlugin.GetEffectiveCapabilities("in9_pro")),
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 5,
+                    Charging = false,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 5, Unit = "%", UpdatedAtUtc = now },
+                        ["charging"] = new() { Key = "charging", Value = false, UpdatedAtUtc = now },
+                    },
+                },
+            };
+            var kbDev = new LogicalDevice
+            {
+                LogicalDeviceId = "langtu.l1:sn:T12KB",
+                PluginId = "langtu.l1",
+                DeviceProfileId = "l1_k600t",
+                DisplayName = "LANGTU-L1 (K600T)",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Wired,
+                Capabilities = langtuPlugin.GetEffectiveCapabilities("l1_k600t"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(langtuPlugin.GetEffectiveCapabilities("l1_k600t")),
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 8,
+                    Charging = false,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 8, Unit = "%", UpdatedAtUtc = now },
+                        ["charging"] = new() { Key = "charging", Value = false, UpdatedAtUtc = now },
+                    },
+                },
+            };
+
+            eng.Database.UpsertLogicalDevice(ecoDev);
+            eng.Database.UpsertLogicalDevice(mouseDev);
+            eng.Database.UpsertLogicalDevice(kbDev);
+
+            // Seed a legacy "*" wildcard rule directly into SQLite (simulating upgrade from older version)
+            eng.Database.UpsertAutomationRule(new AutomationRule
+            {
+                Id = "legacy_wildcard_ups",
+                Name = "Legacy Wildcard UPS Rule",
+                Enabled = true,
+                Trigger = new AutomationTrigger { DeviceId = "*", MetricKey = "battery_percent", Operator = ComparisonOp.Lte, Threshold = 20 },
+                Actions = [new AutomationAction { Kind = ActionKind.Notify, NotificationTitle = "Legacy" }],
+                SustainedSeconds = 0,
+                CooldownSeconds = 0,
+            });
+
+            // Reload engine -> legacy "*" rule MUST be auto-disabled in memory AND persisted in SQLite!
+            await using var eng2 = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            var loadedLegacy = eng2.Automation.GetRules().FirstOrDefault(r => r.Id == "legacy_wildcard_ups");
+            Assert(loadedLegacy is not null && !loadedLegacy.Enabled,
+                "Legacy '*' rule loaded from SQLite must be automatically disabled.");
+            Assert(eng2.Database.LoadAutomationRules().First(r => r.Id == "legacy_wildcard_ups").Enabled == false,
+                "Auto-disabled legacy '*' rule state must be persisted back to SQLite.");
+
+            // Verify MainViewModel exposes NO "*" device option and flags legacy rule as requiring binding
+            var loc = new LocalizationService(realLocalesDir, eng2.Database);
+            using var vm = new MainViewModel(eng2, new ThemeManager("", eng2.Database), loc);
+            Assert(!vm.AutomationTriggerDevices.Any(d => d.DeviceId == "*"),
+                "AutomationTriggerDevices must never contain '*' wildcard option.");
+            var legacyVm = vm.AutomationRules.First(r => r.Id == "legacy_wildcard_ups");
+            Assert(legacyVm.RequiresDeviceBinding && !legacyVm.CanToggleEnabled,
+                "Legacy '*' rule VM must indicate RequiresDeviceBinding and block toggling.");
+
+            // Create concrete EcoFlow-bound rule via ViewModel
+            vm.NewRuleName = "EcoFlow 专属低电量告警";
+            vm.NewRuleDeviceId = ecoDev.LogicalDeviceId;
+            vm.NewRuleMetricKey = "battery_percent";
+            vm.NewRuleOperator = ComparisonOp.Lte;
+            vm.NewRuleThreshold = 20;
+            vm.NewRuleSustained = 0;
+            vm.NewRuleCooldownSec = 0;
+            vm.SelectedRulePreconditionId = "not_charging";
+            vm.SelectedRuleActionKind = ActionKind.Notify;
+            vm.NewRuleNotifyTitle = "EcoFlow Low";
+            vm.SaveAutomationRule();
+
+            var ecoRule = eng2.Automation.GetRules().First(r => r.Name == "EcoFlow 专属低电量告警");
+            Assert(ecoRule.Trigger.DeviceId == ecoDev.LogicalDeviceId &&
+                   ecoRule.Trigger.MetricBinding == "EcoFlow DELTA 3:battery_percent",
+                $"Rule must bind canonically as 'EcoFlow DELTA 3:battery_percent', got '{ecoRule.Trigger.MetricBinding}'.");
+
+            var firedLogs = new List<AutomationExecutionRecord>();
+            eng2.Automation.RuleExecuted += rec => firedLogs.Add(rec);
+
+            // Mouse (5%) and Keyboard (8%) MUST NOT trigger EcoFlow's rule or legacy rule!
+            await eng2.Automation.OnTelemetryUpdatedAsync(mouseDev, mouseDev.LastTelemetry!);
+            await eng2.Automation.OnTelemetryUpdatedAsync(kbDev, kbDev.LastTelemetry!);
+            Assert(firedLogs.Count == 0,
+                $"Mouse (5%) and Keyboard (8%) must NOT cross-trigger EcoFlow rule (fired={firedLogs.Count}).");
+
+            // EcoFlow drops to 15% -> MUST trigger once with "EcoFlow DELTA 3:battery_percent=15"
+            var ecoLowTel = new TelemetrySnapshot
+            {
+                LogicalDeviceId = ecoDev.LogicalDeviceId,
+                Status = DeviceStatus.Online,
+                BatteryPercent = 15,
+                Charging = false,
+                Metrics = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["battery_percent"] = new() { Key = "battery_percent", Value = 15, Unit = "%", UpdatedAtUtc = DateTimeOffset.UtcNow },
+                    ["charging"] = new() { Key = "charging", Value = false, UpdatedAtUtc = DateTimeOffset.UtcNow },
+                },
+            };
+            ecoDev.LastTelemetry = ecoLowTel;
+            await eng2.Automation.OnTelemetryUpdatedAsync(ecoDev, ecoLowTel);
+            Assert(firedLogs.Count == 1 && firedLogs[0].Summary.Contains("EcoFlow DELTA 3:battery_percent=15", StringComparison.Ordinal),
+                $"EcoFlow low battery must fire once with DeviceName:MetricKey summary, got count={firedLogs.Count}, summary='{firedLogs.FirstOrDefault()?.Summary}'.");
+
+            // --- Issue #5B: BLE advertisement silence while host is active must NOT drop device offline ---
+            var bleBroker = new DeviceBroker(eng2.Database, eng2.Catalog, hidEnumerator: () => []);
+            bool hostConnected = true;
+            int stopHostCalls = 0;
+            bleBroker.IsHostActiveChecker = id => hostConnected && id == "ecoflow.delta3:ble:AA11BB22CC33";
+            bleBroker.OnDeviceShouldStopHostAsync = _ => { stopHostCalls++; return Task.CompletedTask; };
+
+            var bleCand = new DiscoveredEndpointCandidate(
+                ecoPlugin,
+                ecoPlugin.GetDeviceProfile("delta3"),
+                new ChannelEndpoint
+                {
+                    EndpointKey = "ble:AA11BB22CC33",
+                    Transport = TransportKind.Ble,
+                    BleAddress = "AA:11:BB:22:CC:33",
+                    Priority = 40,
+                    State = EndpointState.Available,
+                },
+                "EcoFlow DELTA 3 BLE",
+                "ecoflow.delta3:ble:AA11BB22CC33",
+                "ble:AA:11:BB:22:CC:33",
+                new());
+
+            await bleBroker.ReconcileCandidatesAsync([bleCand]);
+            var bleDev = bleBroker.GetDevice("ecoflow.delta3:ble:AA11BB22CC33");
+            Assert(bleDev is not null && bleDev.IsOnline && bleDev.ActiveTransport == TransportKind.Ble,
+                "Initial BLE discovery must bring EcoFlow DELTA 3 online.");
+
+            // Simulate EcoFlow stopping BLE advertisements once GATT link is active (6 consecutive empty scans > BleMissThreshold=3)
+            for (int i = 0; i < 6; i++)
+            {
+                await bleBroker.ReconcileCandidatesAsync([]);
+            }
+            Assert(bleDev!.IsOnline && bleDev.Status == DeviceStatus.Online && stopHostCalls == 0,
+                $"Connected BLE device must remain Online across silent scans while host is active (online={bleDev.IsOnline}, stopCalls={stopHostCalls}).");
+
+            // Now simulate host reporting disconnect / stopping -> must tolerate 2 grace polls, then drop offline on 3rd miss
+            hostConnected = false;
+            await bleBroker.ReconcileCandidatesAsync([]);
+            await bleBroker.ReconcileCandidatesAsync([]);
+            Assert(bleDev.IsOnline && stopHostCalls == 0, "BLE device should stay online within BleMissThreshold grace window.");
+
+            await bleBroker.ReconcileCandidatesAsync([]);
+            Assert(!bleDev.IsOnline && bleDev.Status == DeviceStatus.Offline && stopHostCalls == 1,
+                $"Disconnected BLE device must go Offline after BleMissThreshold misses (online={bleDev.IsOnline}, stopCalls={stopHostCalls}).");
+
+            bleBroker.Dispose();
+        }
+        finally
+        {
+            try { Directory.Delete(tempData, recursive: true); } catch { }
+        }
+    }
+
     private static void PumpDispatcher(DispatcherPriority priority)
     {
         var frame = new DispatcherFrame();
@@ -1618,8 +1926,10 @@ internal static class Program
             Trigger = new AutomationTrigger
             {
                 Kind = TriggerKind.TelemetryThreshold,
-                DeviceId = "*",
+                DeviceId = "test:ups:1",
+                DeviceName = "Test UPS",
                 MetricKey = "battery_percent",
+                MetricBinding = "Test UPS:battery_percent",
                 Operator = ComparisonOp.Lte,
                 Threshold = 20,
             },
