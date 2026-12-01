@@ -656,34 +656,34 @@ internal static class Program
     private static string FindRealPluginsDirectory()
     {
         var cur = new DirectoryInfo(AppContext.BaseDirectory);
-        for (int i = 0; i < 8 && cur is not null; i++)
+        for (int i = 0; i < 10 && cur is not null; i++)
         {
             var candidate = Path.Combine(cur.FullName, "plugins");
             if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "ecoflow.delta3", "manifest.json")))
                 return candidate;
             cur = cur.Parent;
         }
-        return @"d:\TAMP\control\plugins";
+        return @"D:\Project\allthecontrol\plugins";
     }
 
     private static string FindRealLocalesDirectory()
     {
         var cur = new DirectoryInfo(AppContext.BaseDirectory);
-        for (int i = 0; i < 8 && cur is not null; i++)
+        for (int i = 0; i < 10 && cur is not null; i++)
         {
             var candidate = Path.Combine(cur.FullName, "locales");
             if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "zh_CN.json")))
                 return candidate;
             cur = cur.Parent;
         }
-        return @"d:\TAMP\control\locales";
+        return @"D:\Project\allthecontrol\main\locales";
     }
 
     private static (string ExePath, string DllPath) FindX86HostRunner()
     {
         var cur = new DirectoryInfo(AppContext.BaseDirectory);
         string? x86Dll = null;
-        for (int i = 0; i < 8 && cur is not null; i++)
+        for (int i = 0; i < 10 && cur is not null; i++)
         {
             foreach (var cfg in new[] { "Debug", "Release" })
             {
@@ -693,7 +693,7 @@ internal static class Program
             if (x86Dll is not null) break;
             cur = cur.Parent;
         }
-        x86Dll ??= @"d:\TAMP\control\src\ATC.Host.x86\bin\Debug\net8.0-windows\ATC.Host.x86.dll";
+        x86Dll ??= @"D:\Project\allthecontrol\main\src\ATC.Host.x86\bin\Debug\net8.0-windows\ATC.Host.x86.dll";
         string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         string x86Dotnet = Path.Combine(pf86, "dotnet", "dotnet.exe");
         return (x86Dotnet, x86Dll);

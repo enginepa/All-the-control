@@ -3,6 +3,9 @@ data/*
 !data/.gitkeep
 **/account.json
 
+# Private hardware plugins (maintained independently in sibling ..\plugins\)
+/plugins/
+
 # Portable distribution & packages
 publish/
 

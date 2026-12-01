@@ -1,24 +1,29 @@
-# AGENTS.md — All The Control (ATC)
+# AGENTS.md — All The Control (ATC) 主体仓库
+
+> 顶层工作区总览与 `main\` / `plugins\` 隔离边界见 [../AGENTS.md](../AGENTS.md)，插件目录规范见 [../plugins/AGENTS.md](../plugins/AGENTS.md)。
 
 ## 1. 技术栈与目录结构
 
 - **技术栈**：C# (`.NET 8`) + WPF + `WPF-UI 4.0.2`（Windows 11 深色/浅色 Mica）。
-- **分发方式**：绿色便携（Framework-Dependent，依赖本机 .NET 8 Desktop Runtime，禁用 `PublishTrimmed`），输出目录 `publish/ATC-Portable/`，入口 [start.bat](start.bat)。
-- **托盘常驻**：`System.Windows.Forms.NotifyIcon` + 深浅色自适应 `ContextMenuStrip` + 嵌入多分辨率图标 `src/ATC.App/Assets/atc.ico`（同时为 `<ApplicationIcon>`）。关闭主窗口时销毁 `MainWindow` 与 `MainViewModel`，后台仅保留 `ATC.Core` 与托盘；点击托盘按需重建窗口并 `SetForegroundWindow` 拉起前台。
+- **分发方式**：绿色便携（Framework-Dependent，依赖本机 .NET 8 Desktop Runtime，禁用 `PublishTrimmed`），输出目录 `publish/ATC-Portable/`，支持 `-DeployDir` 以 `robocopy /COPY:DAT` 干净部署到外部目录（保留 `data/`），入口 [start.bat](start.bat)。
+- **托盘与单实例**：原生 `Shell_NotifyIconW`（`NIF_GUID` + `NOTIFYICON_VERSION_4` + `NIF_SHOWTIP`）+ 深浅色自适应 `ContextMenuStrip` + 嵌入多分辨率 DIB/PNG 图标 `src/ATC.App/Assets/atc.ico`（同时作为 `<ApplicationIcon>` 与程序集 `EmbeddedResource`）；单实例二次启动通过命名 `EventWaitHandle` + `AllowSetForegroundWindow` 直接唤醒置顶已有主窗口；若托盘未注册（如 Low IL / UIPI 拦截）则关窗直接退出避免后台残留。
 
 ```text
-ATC.sln
-├── src/ATC.Sdk/           # 公共契约、Manifest v2.0、[AtcPlugin] 注册表、Named Pipe JSON-RPC 2.0、Seqlock SHM
-├── src/ATC.Core/          # AtcEngine、DeviceBroker（多模状态机）、HostProcessScheduler、AutomationEngine、TcpListener WebSocket + HTTP REST 网关、SQLite、EcoFlowCloudClient
-├── src/ATC.Host.Common/   # 宿主公共 Runner
-├── src/ATC.Host.x64/      # 64 位驱动宿主（EcoFlow WinRT BLE + Secp160r1/Protobuf；LANGTU Win32 HID + RGB/宏）
-├── src/ATC.Host.x86/      # 32 位驱动宿主（INPHIC x86 原生 DLL P/Invoke）
-├── src/ATC.App/           # WPF-UI 桌面控制台、TrayService、ThemeManager、LocalizationService、EcoFlowAccountWindow、PowerCountdownWindow
-├── tests/ATC.Tests/       # 集成与 UI 测试、实机只读探测、UI 逐页截图与可视树审计
-├── plugins/               # 3 插件声明式清单、13 型号配置、多语言与原生库（按私有库隔离）
-├── locales/               # 主程序多语言字典（zh_CN.json / en_US.json）
-├── docs/                  # 架构文档、PLUGIN_SPEC.md、插件开发与逆向 Prompt
-└── scripts/publish-portable.ps1  # 便携包发布脚本（保留 publish/ATC-Portable/data/）
+D:\Project\allthecontrol\
+├── AGENTS.md              # 工作区顶层职责与隔离限制
+├── plugins\               # 同级独立插件目录（运行时向上自动探测，发布时复制进便携包）
+└── main\                  # 本仓库根目录
+    ├── ATC.sln
+    ├── src/ATC.Sdk/           # 公共契约、Manifest v2.0、[AtcPlugin] 注册表、Named Pipe JSON-RPC 2.0、Seqlock SHM
+    ├── src/ATC.Core/          # AtcEngine、DeviceBroker（多模状态机）、HostProcessScheduler、AutomationEngine、TcpListener WS+REST 网关、SQLite、EcoFlowCloudClient
+    ├── src/ATC.Host.Common/   # 宿主公共 Runner
+    ├── src/ATC.Host.x64/      # 64 位驱动宿主（EcoFlow WinRT BLE + Secp160r1/Protobuf；LANGTU Win32 HID + RGB/宏）
+    ├── src/ATC.Host.x86/      # 32 位驱动宿主（INPHIC x86 原生 DLL P/Invoke）
+    ├── src/ATC.App/           # WPF-UI 桌面控制台、TrayService、ThemeManager、LocalizationService、EcoFlowAccountWindow、PowerCountdownWindow
+    ├── tests/ATC.Tests/       # 集成与 UI 测试、实机只读探测、UI 逐页截图与可视树审计
+    ├── locales/               # 主程序多语言字典（zh_CN.json / en_US.json）
+    ├── docs/                  # 架构文档、PLUGIN_SPEC.md、插件开发与逆向 Prompt
+    └── scripts/publish-portable.ps1  # 便携包发布脚本（自动探测同级 ..\plugins，保留 data/）
 ```
 
 ---
@@ -30,9 +35,9 @@ ATC.sln
    Get-Process -Name ATC.App, ATC.Host.x64, ATC.Host.x86 -ErrorAction SilentlyContinue | Stop-Process -Force
    ```
 2. **修改 UI 必须看图验收**：凡修改 XAML、主题、布局或展示逻辑，交付前必须运行 `--capture-ui <dir>`，用 `read_file` 逐张检查导出的 PNG 与 `ui_audit.json` 后再汇报。
-3. **测试隔离真实数据**：所有测试、`--real-hardware-probe`、`--capture-ui` 必须使用临时 `data` 目录，不修改或删除 `data/plugins/ecoflow.delta3/account.json`、`data/devices.db` 或 `publish/ATC-Portable/data/atc.db`。
+3. **测试隔离真实数据**：所有测试、`--real-hardware-probe`、`--capture-ui` 必须使用临时 `data` 目录，不修改或删除 `data/plugins/ecoflow.delta3/account.json`、`data/devices.db` 或便携包 `data/atc.db`。
 4. **实机探测严格只读**：`--real-hardware-probe` 仅执行 `Init -> PollStatus -> RefreshAsync -> Shutdown`，禁止写入设备配置或触发系统电源动作。
-5. **隐私与安全**：`data/`（仅保留 `data/.gitkeep`）、`**/account.json`、`*.db*`、`publish/` 均受 `.gitignore` 保护，严禁提交；不绕过 EcoFlow 登录 CAPTCHA。
+5. **隐私与隔离**：`plugins/`、`data/`（仅保留 `data/.gitkeep`）、`**/account.json`、`*.db*`、`publish/` 均受 `.gitignore` 保护，严禁提交到 `main/`；本地开发直接提交到 `main` 分支即可（无需主动推送或建 PR）；不绕过 EcoFlow 登录 CAPTCHA。
 
 ---
 
@@ -41,34 +46,33 @@ ATC.sln
 > 受限环境下运行 MSBuild 需设置临时 `DOTNET_CLI_HOME` / `NUGET_PACKAGES` 并附加 `-m:1 --disable-build-servers`。
 
 ```powershell
-# 编译 + 7 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
-dotnet build d:\TAMP\control\ATC.sln --no-restore -m:1 --disable-build-servers
-& 'C:\Program Files\dotnet\dotnet.exe' exec d:\TAMP\control\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll
+# 还原 + 编译 + 7 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
+dotnet build D:\Project\allthecontrol\main\ATC.sln --no-restore -m:1 --disable-build-servers
+& 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll
 
 # UI 逐页截图与可视树审计（14 张 PNG + ui_audit.json，预期输出 UI_CAPTURE_PASSED）
-& 'C:\Program Files\dotnet\dotnet.exe' exec d:\TAMP\control\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --capture-ui <outputDir>
+& 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --capture-ui <outputDir>
 
 # 实机只读探测（本机参考设备：EcoFlow DELTA 3 / INPHIC IN9 PRO / LANGTU-L1 K600T）
-& 'C:\Program Files\dotnet\dotnet.exe' exec d:\TAMP\control\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --real-hardware-probe
+& 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll --real-hardware-probe
 
-# 发布绿色便携包（自动保留 publish\ATC-Portable\data\）
-powershell -ExecutionPolicy Bypass -File d:\TAMP\control\scripts\publish-portable.ps1 -Configuration Release -NoRestore
+# 发布绿色便携包（自动探测同级 ..\plugins，自动保留 data\，可选 -DeployDir 干净部署）
+powershell -ExecutionPolicy Bypass -File D:\Project\allthecontrol\main\scripts\publish-portable.ps1 -Configuration Release -NoRestore
 ```
 
 ---
 
 ## 4. 关键技术注意点
 
-- **WinForms 共存**：`ATC.App.csproj` 与 `ATC.Tests.csproj` 启用 `<UseWindowsForms>true</UseWindowsForms>` 时保留 `<Using Remove="System.Windows.Forms" />` 和 `<Using Remove="System.Drawing" />`；托盘图标从嵌入资源 `MemoryStream` 构造 `System.Drawing.Icon`，不要用 `Bitmap.GetHicon()`。
-- **跨程序集图标 URI**：XAML 引用图标必须写 `pack://application:,,,/ATC.App;component/Assets/atc.ico`，确保 `ATC.Tests` 加载 `ATC.App` 窗口时不报资源缺失。
-- **WPF-UI 主题与滚动**：主题切换仅调用全局 `ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, ...)`，不对单个 `Window` 调用以免覆盖全局字典；`MainWindow.DisableOuterNavigationScrollViewer()` 仅禁用外层 `DynamicScrollViewer`，由各 Page 内部 `ScrollViewer` 负责滚动。
+- **同级插件解析**：`PortablePaths` 优先探测 `<BaseDirectory>\plugins`（需含有效 `manifest.json`），否则向上回退解析 `D:\Project\allthecontrol\plugins`；`publish-portable.ps1` 与 `ATC.Tests` 同步支持同级 `..\plugins`。
+- **WinForms 共存与图标资源**：`ATC.App.csproj` 与 `ATC.Tests.csproj` 启用 `<UseWindowsForms>true</UseWindowsForms>` 时保留 `<Using Remove="System.Windows.Forms" />` 和 `<Using Remove="System.Drawing" />`；`Assets/atc.ico` 为 16/24/32/48px 32 位 DIB + 256px PNG，通过程序集 `EmbeddedResource` 流加载（不调用 `Bitmap.GetHicon()`）；XAML 图标 URI 写 `pack://application:,,,/ATC.App;component/Assets/atc.ico`。
+- **WPF-UI 主题与滚动**：主题切换仅调用全局 `ApplicationThemeManager.Apply(appTheme, WindowBackdropType.Mica, ...)`，不对单个 `Window` 调用；`MainWindow.DisableOuterNavigationScrollViewer()` 仅禁用外层 `DynamicScrollViewer`，由各 Page 内部 `ScrollViewer` 负责滚动。
 - **回环代理与测试隔离**：本机系统代理会拦截 `localhost`，HTTP/WS 测试客户端需设置 `UseProxy = false` / `ws.Options.Proxy = null`；UI 截图模式需在临时 `data/plugins/ecoflow.delta3/account.json` 写入脱敏 mock，防止 `EcoFlowAccountStore.Load` 回退读取仓库 `data/`。
-- **托盘诊断**：Windows 11 新应用托盘图标默认收纳在 `^` 溢出区，启动注册状态记录在 `data/logs/app.log`。
+- **Windows 11 托盘与完整性级别**：新注册托盘图标默认收纳在 `^` 溢出区，状态与进程完整性级别记录在 `data/logs/app.log`；确保运行目录无继承的 `Low Mandatory Level` 标签（同盘移动会保留旧标签，应使用 `robocopy /COPY:DAT` 或 `-DeployDir` 部署）。
 
 ---
 
-
-**Git 状态**：本地 `main` 分支（`87409af`），未关联远端；工作区待提交 `tests/ATC.Tests/UiCaptureRunner.cs`、`tests/ATC.Tests/Program.cs` 与本文件。
+## 5. 待修复 Issue 清单
 
 ### 功能与稳定性
 - **[P0 #1] 网关配置校验与崩溃**：`AsyncRelayCommand.Execute` 为无 `catch` 的 `async void`，非法 IP/占用端口会直接闪退，且 `AtcEngine.UpdateGatewaySettingsAsync` 在重启成功前就写入 SQLite。
@@ -80,9 +84,8 @@ powershell -ExecutionPolicy Bypass -File d:\TAMP\control\scripts\publish-portabl
 - **[P1 #7] 遥测列表重建抖动**：`RebuildSelectedDeviceMetrics` 每次 `Clear()` 导致长列表滚动跳动，应按 `Key` 就地更新。
 - **[P1 #8] 自动化构建器能力缺失**：前端未暴露后端已支持的 `ActionKind.SetDeviceControl` 与 `Conditions`，且日志直接显示 UTC 时间。
 - **[P1 #9] 键位与宏未回显已保存项**：切换设备总是重置回默认预设。
-- **[P2 #10] 单实例二次启动**：应唤醒托盘中的已有主窗口，而非仅弹 `MessageBox`。
 - **[P2 #11] 英文硬编码与托盘主题同步**：`DeviceCardViewModel` / `MainViewModel` 残留中文硬编码；`ThemeManager` 缺 `ThemeChanged` 事件同步设置页开关。
-- **[P2 #12] 细节缺陷**：状态栏 `WS: 0` 无实时更新；`DeviceBroker` 在 `Catalog.Scan` 之前加载导致离线设备缺 `Controls`；删除/忽略缺二次确认；`PowerCountdownWindow` 点 `X` 关闭未取消倒计时。
+- **[P2 #12] 细节缺陷**：状态栏 `WS: 0` 无实时更新；删除/忽略缺二次确认；`PowerCountdownWindow` 点 `X` 关闭未取消倒计时。
 
 ### 视觉验收（`--capture-ui` 核对）
 - **[V1]** `ControlPage` Tab 3 左右卡片与狼途右侧遥测卡缺 `VerticalContentAlignment="Stretch"`，内容垂直居中悬空且 JSON 框被压扁。

@@ -95,7 +95,7 @@ public sealed class PortablePaths
     private string ResolveExistingOrFallback(string preferredPath, string relativeMarker)
     {
         var fullPreferred = Path.GetFullPath(preferredPath);
-        if (Directory.Exists(fullPreferred) && Directory.EnumerateFileSystemEntries(fullPreferred).Any())
+        if (IsValidMarkerDirectory(fullPreferred, relativeMarker))
         {
             return fullPreferred;
         }
@@ -104,7 +104,7 @@ public sealed class PortablePaths
         while (cursor is not null)
         {
             var candidate = Path.Combine(cursor.FullName, relativeMarker);
-            if (Directory.Exists(candidate) && Directory.EnumerateFileSystemEntries(candidate).Any())
+            if (IsValidMarkerDirectory(candidate, relativeMarker))
             {
                 return Path.GetFullPath(candidate);
             }
@@ -112,6 +112,22 @@ public sealed class PortablePaths
         }
 
         return fullPreferred;
+    }
+
+    private static bool IsValidMarkerDirectory(string dir, string relativeMarker)
+    {
+        if (!Directory.Exists(dir))
+        {
+            return false;
+        }
+
+        if (string.Equals(relativeMarker, "plugins", StringComparison.OrdinalIgnoreCase))
+        {
+            return Directory.EnumerateDirectories(dir)
+                .Any(sub => File.Exists(Path.Combine(sub, "manifest.json")));
+        }
+
+        return Directory.EnumerateFileSystemEntries(dir).Any();
     }
 
     private static string? FindParentDirectory(string startPath, string sentinelFile)
