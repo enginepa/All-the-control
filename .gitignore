@@ -33,3 +33,6 @@ publish/
 # OS artifacts
 Thumbs.db
 .DS_Store
+
+scripts/publish-portable.ps1
+start.bat
