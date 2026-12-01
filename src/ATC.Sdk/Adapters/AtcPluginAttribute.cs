@@ -23,15 +23,27 @@ public sealed record RegisteredPluginDescriptor(
     Func<IDeviceAdapter> Factory);
 
 /// <summary>
-/// Discovers <see cref="AtcPluginAttribute"/> implementations in host assemblies without hardcoded switches.
+/// Discovers <see cref="AtcPluginAttribute"/> implementations in host or external plugin assemblies.
 /// </summary>
 public static class AtcPluginRegistry
 {
+    public static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException ex)
+        {
+            return ex.Types.Where(t => t is not null)!;
+        }
+    }
+
     public static IReadOnlyDictionary<string, RegisteredPluginDescriptor> Discover(Assembly assembly)
     {
         var map = new Dictionary<string, RegisteredPluginDescriptor>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var type in assembly.GetTypes())
+        foreach (var type in GetLoadableTypes(assembly))
         {
             if (type.IsAbstract || type.IsInterface)
             {
@@ -79,6 +91,42 @@ public static class AtcPluginRegistry
                 return fallbackFactory(key);
             }
             throw new InvalidOperationException($"No registered .NET plugin adapter found for '{pluginId}'.");
+        };
+    }
+
+    /// <summary>
+    /// Creates a dynamic adapter factory that first loads external plugin assemblies from <c>pluginDir</c>
+    /// via <see cref="PluginAssemblyLoadContext"/>, then checks built-in host attributes, and finally invokes
+    /// the optional fallback factory (e.g., <c>SimulatedDemoAdapter</c>).
+    /// </summary>
+    public static Func<string, string, IDeviceAdapter> CreateDynamicFactory(
+        Assembly hostAssembly,
+        Func<string, IDeviceAdapter>? fallbackFactory = null)
+    {
+        var hostRegistry = Discover(hostAssembly);
+        return (pluginId, pluginDir) =>
+        {
+            var key = (pluginId ?? string.Empty).Trim();
+
+            if (!string.IsNullOrWhiteSpace(pluginDir) &&
+                PluginAssemblyLoader.TryCreateExternalAdapter(pluginDir, key, out var externalAdapter) &&
+                externalAdapter is not null)
+            {
+                return externalAdapter;
+            }
+
+            if (hostRegistry.TryGetValue(key, out var descriptor))
+            {
+                return descriptor.Factory();
+            }
+
+            if (fallbackFactory is not null)
+            {
+                return fallbackFactory(key);
+            }
+
+            throw new InvalidOperationException(
+                $"No .NET plugin adapter found for '{pluginId}' in '{pluginDir}' or host assembly '{hostAssembly.GetName().Name}'.");
         };
     }
 }

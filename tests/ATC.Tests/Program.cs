@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -10,13 +11,10 @@ using System.Windows.Threading;
 using ATC.App.Services;
 using ATC.App.ViewModels;
 using ATC.App.Views;
-using ATC.App.Views.Plugins;
 using ATC.Core;
 using ATC.Core.Discovery;
 using ATC.Core.Paths;
-using ATC.Core.Plugins;
-using ATC.Host.x64.Plugins.EcoFlow;
-using ATC.Host.x64.Plugins.Langtu;
+using ATC.Sdk.Adapters;
 using ATC.Sdk.Models;
 using Wpf.Ui.Controls;
 using Wpf.Ui.Markup;
@@ -27,28 +25,6 @@ internal static class Program
 {
     private static readonly string LogPath =
         @"C:\Users\Engin\.gemini\antigravity\brain\7f2e0cda-dbd9-4820-89ad-a01bf074eb68\scratch\atc_tests.log";
-
-    private sealed class MockEcoFlowHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var path = request.RequestUri?.AbsolutePath ?? "";
-            string json = path switch
-            {
-                "/auth/humanMachineCheck/switch" => "{\"code\":\"0\",\"data\":{\"switch\":false}}",
-                "/auth/login" => "{\"code\":\"0\",\"data\":{\"token\":\"jwt_mock_tok\",\"user\":{\"userId\":\"9988776655\",\"name\":\"TestUser\",\"phone\":\"13800138000\"}}}",
-                "/usercenter/inuc/getUserInfo" => "{\"code\":\"0\",\"data\":{\"userId\":\"9988776655\",\"name\":\"TestUser\",\"phone\":\"13800138000\"}}",
-                "/app/user/device/list" => "{\"code\":\"0\",\"data\":[{\"sn\":\"P231TEST0001\",\"deviceName\":\"DELTA 3 Test\",\"productName\":\"DELTA 3\",\"productType\":77,\"online\":1}]}",
-                "/iot-service/user/share/device/list" => "{\"code\":\"0\",\"data\":[]}",
-                "/iot-auth/app/certification" => "{\"code\":\"0\",\"data\":{\"url\":\"iot-mqtt-cn.ecoflow.com\",\"port\":8883,\"protocol\":\"mqtts\"}}",
-                _ => "{\"code\":\"0\",\"data\":{}}",
-            };
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json"),
-            });
-        }
-    }
 
     private static void Log(string message)
     {
@@ -100,8 +76,8 @@ internal static class Program
 
         try
         {
-            await TestProtocolCodecsAndCloudClientAsync(realPluginsDir);
-            Log("[PASS] Test 1: C# protocol codecs + 32-bit x86 self-test + EcoFlowCloudClient & account store.");
+            await TestDynamicPluginAssemblyLoadingAsync(realPluginsDir);
+            Log("[PASS] Test 1: AssemblyLoadContext external x64/x86 plugin loading + 32-bit x86 host self-test.");
 
             WriteMockPlugins(pluginsDir);
 
@@ -242,82 +218,21 @@ internal static class Program
         }
     }
 
-    private static async Task TestProtocolCodecsAndCloudClientAsync(string realPluginsDir)
+    private static async Task TestDynamicPluginAssemblyLoadingAsync(string realPluginsDir)
     {
-        // 1. EcoFlow secp160r1 ECDH symmetry + 5A5A AES-128-CBC + V3 AA + Pd335Sys Protobuf
-        var (privA, pubA) = Secp160r1Ecdh.GenerateKeyPair();
-        var (privB, pubB) = Secp160r1Ecdh.GenerateKeyPair();
-        Assert(privA.Length == 20 && pubA.Length == 40, "secp160r1 key lengths must be 20B priv / 40B pub.");
-        var sharedA = Secp160r1Ecdh.ComputeSharedSecret(privA, pubB);
-        var sharedB = Secp160r1Ecdh.ComputeSharedSecret(privB, pubA);
-        Assert(sharedA.SequenceEqual(sharedB), "secp160r1 ECDH shared secrets must match.");
-
-        var keyBinPath = Path.Combine(realPluginsDir, "ecoflow.delta3", "native", "ecoflow_keydata.bin");
-        byte[] keyData = File.Exists(keyBinPath) ? await File.ReadAllBytesAsync(keyBinPath) : new byte[65280];
-        var codecTx = new EcoFlowSessionCodec(keyData);
-        var codecRx = new EcoFlowSessionCodec(keyData);
-        var (iv, _) = EcoFlowSessionCodec.DeriveKeyMaterial(sharedA);
-        byte[] sRand = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-        byte[] seed = [7, 42];
-        var sk = codecTx.DeriveSessionKey(seed, sRand);
-        codecTx.SessionKey = sk;
-        codecTx.Iv = iv;
-        codecRx.SessionKey = sk;
-        codecRx.Iv = iv;
-
-        var cfgPb = EcoFlowProtobuf.EncodeConfigWrite(new Dictionary<string, object?>
+        // 1. Dynamically load external x64 plugin adapters via PluginAssemblyLoadContext
+        foreach (var pluginId in new[] { "ecoflow.delta3", "langtu.l1" })
         {
-            ["ac_output"] = true,
-            ["ac_charge_watts"] = 900,
-            ["max_charge_soc"] = 90,
-            ["request_full_upload"] = true,
-        }, acChargeMaxWatts: 1500);
-
-        var sessionWire = codecTx.EncodeEncryptedV3Session(EcoFlowSessionCodec.SysDestination, EcoFlowSessionCodec.CmdSetSys, EcoFlowSessionCodec.CmdConfigWrite, cfgPb);
-        var recoveredFrames = new List<SessionFrame>();
-        for (int off = 0; off < sessionWire.Length; off += 7)
-        {
-            recoveredFrames.AddRange(codecRx.Feed(sessionWire.AsSpan(off, Math.Min(7, sessionWire.Length - off))));
-        }
-        Assert(recoveredFrames.Count == 1 && recoveredFrames[0].FrameType == 1, "Fragmented BLE stream must reassemble cleanly.");
-        var v3Pkts = EcoFlowSessionCodec.DecodeV3Packets(recoveredFrames[0].Body);
-        Assert(v3Pkts.Count == 1 && v3Pkts[0].CmdSet == 0xFE && v3Pkts[0].CmdId == 0x11 && v3Pkts[0].Payload.SequenceEqual(cfgPb),
-            "Decrypted V3 packet payload must match original ConfigWrite protobuf.");
-
-        // 2. EcoFlowCloudClient offline mock HTTP test + EcoFlowAccountStore round-trip
-        using (var mockHandler = new MockEcoFlowHandler())
-        using (var cloud = new EcoFlowCloudClient("cn", "zh_CN", mockHandler))
-        {
-            var login = await cloud.LoginPasswordAsync("13800138000", "secret");
-            Assert(login.UserId == "9988776655" && login.Token == "jwt_mock_tok", "Cloud password login failed.");
-            var bundle = await cloud.PullCloudBundleAsync("cn", login.Token, login.UserId, login.UserSummary);
-            Assert(bundle.Devices.Count == 1 && bundle.Devices[0].Sn == "P231TEST0001" && bundle.Devices[0].IsDelta3,
-                "Cloud device fetch/DELTA3 detection failed.");
-
-            var tmpAcctDir = Path.Combine(Path.GetTempPath(), "atc_ecoflow_acct_" + Guid.NewGuid().ToString("N")[..6]);
-            try
-            {
-                EcoFlowAccountStore.Save(tmpAcctDir, bundle, includeToken: false);
-                var loaded = EcoFlowAccountStore.Load(tmpAcctDir);
-                Assert(loaded.UserId == "9988776655" && string.IsNullOrEmpty(loaded.Token), "Account store without rememberToken must omit token.");
-            }
-            finally
-            {
-                try { Directory.Delete(tmpAcctDir, recursive: true); } catch { }
-            }
+            var pDir = Path.Combine(realPluginsDir, pluginId);
+            Assert(
+                PluginAssemblyLoader.TryCreateExternalAdapter(pDir, pluginId, out var adapter) && adapter is not null,
+                $"PluginAssemblyLoader must dynamically load external x64 plugin '{pluginId}' from '{pDir}'.");
+            var loadCtx = AssemblyLoadContext.GetLoadContext(adapter!.GetType().Assembly);
+            Assert(loadCtx is PluginAssemblyLoadContext, $"Plugin '{pluginId}' must execute inside PluginAssemblyLoadContext.");
+            await adapter.DisposeAsync();
         }
 
-        // 3. LANGTU-L1 USB & 2.4G packets + Macro packets
-        var lt24g = LangtuProtocol.BuildLightPacket24g(4, 5, 3, 0, 0, (10, 20, 30));
-        var ltUsb = LangtuProtocol.BuildLightFeatureUsb(4, 5, 3, 0, 0, (10, 20, 30));
-        var ltMacro = LangtuProtocol.BuildMacroPacketsUsb(1, LangtuProtocol.ResolveHidKeycode("Q")!.Value, [(0x04, 15), (0x05, 100)], 2);
-        var ltRemap = LangtuProtocol.BuildSingleKeyRemapUsb(1, 0x29, 0x04);
-        Assert(lt24g.Length == 64 && lt24g[0] == 0xBB && lt24g[7] == 10 && lt24g[8] == 20 && lt24g[10] == 30, "LANGTU 2.4G light packet invalid.");
-        Assert(ltUsb.Length == 8 && ltUsb[0] == 0x07 && ltUsb[1] == 0xF7 && ltUsb[4] == 10 && ltUsb[5] == 20 && ltUsb[7] == 30, "LANGTU USB feature packet invalid.");
-        Assert(ltMacro.Count == 28 && ltMacro[0][1] == 0xF1 && ltMacro[1][1] == 0x00, "LANGTU USB macro packets must be 28x8B.");
-        Assert(ltRemap.SequenceEqual(new byte[] { 0x07, 0xFA, 0x01, 1, 0x29, 0x01, 0x04, 0x01 }), "LANGTU USB single-key remap packet mismatch.");
-
-        // 4. Real 32-bit x86 host self-test (36B struct, all 9 mouse model bytes, native DLL loading)
+        // 2. Real 32-bit x86 host self-test (PtrSize=4, external ALC plugin loading, declared x86 native DLLs)
         var (x86Exe, x86Dll) = FindX86HostRunner();
         var psi = new ProcessStartInfo
         {
@@ -333,7 +248,7 @@ internal static class Program
         var stderr = await proc.StandardError.ReadToEndAsync();
         await proc.WaitForExitAsync();
         Assert(proc.ExitCode == 0 && stdout.Contains("X86_SELFTEST_OK"),
-            $"32-bit x86 INPHIC self-test failed (exit={proc.ExitCode}): {stdout} {stderr}");
+            $"32-bit x86 host self-test failed (exit={proc.ExitCode}): {stdout} {stderr}");
     }
 
     private static void TestWinUi3I18nPluginWindowsAndKeymap(string realPluginsDir, string realLocalesDir, string tempDataDir)
@@ -357,8 +272,9 @@ internal static class Program
                 try
                 {
                     eng.Catalog.Scan(realPluginsDir);
+                    PluginWindowRegistry.RegisterFromPlugins(eng.Catalog.Plugins.Values);
                     Assert(eng.Catalog.Plugins["ecoflow.delta3"].UiWindows.Count == 1, "EcoFlow manifest must declare 1 ui_window.");
-                    Assert(PluginWindowRegistry.CanOpen("ecoflow.delta3", "ecoflow_account"), "PluginWindowRegistry must discover EcoFlowAccountWindow.");
+                    Assert(PluginWindowRegistry.CanOpen("ecoflow.delta3", "ecoflow_account"), "PluginWindowRegistry must dynamically discover external UI plugin window.");
 
                     var themeMgr = new ThemeManager("", eng.Database);
                     themeMgr.ApplyTheme(ThemeManager.DarkThemeId, persist: false);
@@ -431,15 +347,13 @@ internal static class Program
                     vm.SelectedLocale = "zh_CN";
                     PumpDispatcher(DispatcherPriority.ContextIdle);
 
-                    // Instantiate native WinUI 3 EcoFlowAccountWindow cleanly
+                    // Instantiate dynamically loaded external UI plugin window cleanly
                     var ecoCtx = vm.CreatePluginWindowContext("ecoflow.delta3");
-                    var ecoWin = new EcoFlowAccountWindow(ecoCtx)
-                    {
-                        WindowStartupLocation = WindowStartupLocation.Manual,
-                        Left = -20000,
-                        Top = -20000,
-                        ShowActivated = false,
-                    };
+                    var ecoWin = PluginWindowRegistry.CreateWindow("ecoflow.delta3", "ecoflow_account", ecoCtx);
+                    ecoWin.WindowStartupLocation = WindowStartupLocation.Manual;
+                    ecoWin.Left = -20000;
+                    ecoWin.Top = -20000;
+                    ecoWin.ShowActivated = false;
                     ecoWin.Show();
                     PumpDispatcher(DispatcherPriority.Background);
                     ecoWin.Close();

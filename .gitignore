@@ -3,8 +3,13 @@ data/*
 !data/.gitkeep
 **/account.json
 
-# Private hardware plugins (maintained independently in sibling ..\plugins\)
+# Hardware plugins (maintained independently in sibling ..\plugins\)
 /plugins/
+
+# Local build, publish & launch scripts
+/scripts/
+*.ps1
+/start.bat
 
 # Portable distribution & packages
 publish/

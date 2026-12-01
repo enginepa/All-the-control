@@ -1,9 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using ATC.Host.Common;
 using ATC.Host.Common.Adapters;
-using ATC.Host.x86.Plugins.Inphic;
 using ATC.Sdk.Adapters;
+using ATC.Sdk.Models;
 
 [assembly: SupportedOSPlatform("windows")]
 
@@ -12,7 +13,7 @@ if (args.Length >= 1 && args[0].Equals("--self-test", StringComparison.OrdinalIg
     return RunX86SelfTest(args.Skip(1).ToArray());
 }
 
-var factory = AtcPluginRegistry.CreateFactory(typeof(InphicMouseAdapter).Assembly, _ => new SimulatedDemoAdapter());
+var factory = AtcPluginRegistry.CreateDynamicFactory(typeof(Program).Assembly, _ => new SimulatedDemoAdapter());
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
 {
@@ -31,53 +32,62 @@ static int RunX86SelfTest(string[] extraArgs)
         return 11;
     }
 
-    int nativeStructSize = Marshal.SizeOf<HidDeviceInfoNative>();
-    if (nativeStructSize != 36)
-    {
-        Console.Error.WriteLine($"HidDeviceInfoNative size mismatch: {nativeStructSize} != 36.");
-        return 12;
-    }
-
-    var begin = InphicProtocol.BuildSessionBeginPacket();
-    var dpi = InphicProtocol.BuildDpiPerfPacket([800, 1600, 3200, 6400, 12800, 26000, 500, 500], 2, 6);
-    var light = InphicProtocol.BuildLightingPowerPacket(3, 8, 6, (0, 255, 0), 1.0, 10, 8);
-    var rate = InphicProtocol.BuildPollingRatePacket(4000);
-    var wake = InphicProtocol.BuildWakeModePacket(1);
-    var keymap = InphicProtocol.BuildKeymapPacket(InphicProtocol.DefaultKeymapSlots);
-    var fa65 = InphicProtocol.WrapFa65Frame(light);
-
-    if (begin.Length != 10 || dpi.Length != 56 || light.Length != 15 || rate.Length != 9 || wake.Length != 8 || keymap.Length != 59 || fa65.Length != 65)
-    {
-        Console.Error.WriteLine("INPHIC packet length check failed.");
-        return 13;
-    }
-
-    foreach (byte mb in InphicProtocol.DefaultModelBytes)
-    {
-        var osdBatt = InphicProtocol.ParseOsdReport([0x04, mb, 0x40, 0x01, 77]);
-        var osdDpi = InphicProtocol.ParseOsdReport([0x04, mb, 0x10, 0x03, 0x00]);
-        if (osdBatt is null || osdBatt.BatteryPercent != 77 || osdBatt.Charging != false ||
-            osdDpi is null || osdDpi.ActiveDpiStage != 3)
-        {
-            Console.Error.WriteLine($"OSD parser check failed for model byte 0x{mb:X2}.");
-            return 14;
-        }
-    }
-
     string? pluginDir = extraArgs.FirstOrDefault(d => Directory.Exists(d));
+    string loadedPluginId = "none";
+    string loadedAdapterName = "none";
+    int nativeLoadedCount = 0;
+
     if (!string.IsNullOrWhiteSpace(pluginDir))
     {
-        InphicNativeInterop.ConfigureSearchDirectories([
+        var manifestPath = Path.Combine(pluginDir, "manifest.json");
+        if (!File.Exists(manifestPath))
+        {
+            Console.Error.WriteLine($"Plugin manifest not found at '{manifestPath}'.");
+            return 12;
+        }
+
+        var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(manifestPath));
+        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id))
+        {
+            Console.Error.WriteLine($"Invalid plugin manifest at '{manifestPath}'.");
+            return 13;
+        }
+
+        loadedPluginId = manifest.Id;
+
+        if (!PluginAssemblyLoader.TryCreateExternalAdapter(pluginDir, manifest.Id, out var adapter, manifest.EntryAssembly) ||
+            adapter is null)
+        {
+            Console.Error.WriteLine($"Failed to dynamically load x86 plugin assembly for '{manifest.Id}' from '{pluginDir}'.");
+            return 14;
+        }
+
+        loadedAdapterName = adapter.GetType().FullName ?? adapter.GetType().Name;
+        adapter.DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+        var searchDirs = new[]
+        {
             Path.Combine(pluginDir, "native", "x86"),
             Path.Combine(pluginDir, "native"),
-        ]);
-        if (!InphicNativeInterop.VerifyNativeLibrariesLoadable())
+        }.Where(Directory.Exists).ToList();
+
+        foreach (var dll in manifest.Dependencies.NativeDlls)
         {
-            Console.Error.WriteLine($"Failed to load 32-bit native DLLs from '{pluginDir}'.");
-            return 15;
+            var foundPath = searchDirs
+                .Select(dir => Path.Combine(dir, dll))
+                .FirstOrDefault(File.Exists);
+
+            if (string.IsNullOrWhiteSpace(foundPath) || !NativeLibrary.TryLoad(foundPath, out _))
+            {
+                Console.Error.WriteLine($"Failed to load declared 32-bit native DLL '{dll}' from '{pluginDir}'.");
+                return 15;
+            }
+            nativeLoadedCount++;
         }
     }
 
-    Console.WriteLine($"X86_SELFTEST_OK: PtrSize={IntPtr.Size}, StructBytes={nativeStructSize}, ModelsTested={InphicProtocol.DefaultModelBytes.Count}");
+    Console.WriteLine($"X86_SELFTEST_OK: PtrSize={IntPtr.Size}, Plugin={loadedPluginId}, Adapter={loadedAdapterName}, NativeDllsLoaded={nativeLoadedCount}");
     return 0;
 }
+
+internal partial class Program { }

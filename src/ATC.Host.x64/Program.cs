@@ -5,7 +5,7 @@ using ATC.Sdk.Adapters;
 
 [assembly: SupportedOSPlatform("windows10.0.19041.0")]
 
-var factory = AtcPluginRegistry.CreateFactory(typeof(Program).Assembly, _ => new SimulatedDemoAdapter());
+var factory = AtcPluginRegistry.CreateDynamicFactory(typeof(Program).Assembly, _ => new SimulatedDemoAdapter());
 
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>

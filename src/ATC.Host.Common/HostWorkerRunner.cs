@@ -21,9 +21,14 @@ public sealed class HostWorkerRunner
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr AddDllDirectory(string newDirectory);
 
-    private readonly Func<string, IDeviceAdapter> _adapterFactory;
+    private readonly Func<string, string, IDeviceAdapter> _adapterFactory;
 
     public HostWorkerRunner(Func<string, IDeviceAdapter> adapterFactory)
+    {
+        _adapterFactory = (pluginId, _) => adapterFactory(pluginId);
+    }
+
+    public HostWorkerRunner(Func<string, string, IDeviceAdapter> adapterFactory)
     {
         _adapterFactory = adapterFactory;
     }
@@ -65,7 +70,7 @@ public sealed class HostWorkerRunner
         var profiles = ProfileResolver.LoadPluginDeviceProfiles(pluginDir);
         var activeProfile = ProfileResolver.ResolveDeviceProfile(profiles, profileId: profileId);
 
-        await using var adapter = _adapterFactory(pluginId);
+        await using var adapter = _adapterFactory(pluginId, pluginDir);
         var context = new AdapterContext
         {
             InstanceId = instanceId,

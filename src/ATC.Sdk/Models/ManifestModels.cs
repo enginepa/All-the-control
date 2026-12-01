@@ -98,6 +98,9 @@ public sealed class PluginWindowDeclaration
     [JsonPropertyName("id")]
     public string Id { get; set; } = string.Empty;
 
+    [JsonPropertyName("assembly")]
+    public string? Assembly { get; set; }
+
     [JsonPropertyName("title")]
     public string Title { get; set; } = string.Empty;
 
@@ -220,6 +223,9 @@ public sealed class PluginManifest
 
     [JsonPropertyName("arch")]
     public string Arch { get; set; } = "x64";
+
+    [JsonPropertyName("entry_assembly")]
+    public string? EntryAssembly { get; set; }
 
     [JsonPropertyName("run_mode")]
     public string RunMode { get; set; } = "persistent";

@@ -10,7 +10,6 @@ using ATC.App.Services;
 using ATC.App.ViewModels;
 using ATC.App.Views;
 using ATC.App.Views.Controls;
-using ATC.App.Views.Plugins;
 using ATC.Core;
 using ATC.Core.Discovery;
 using ATC.Core.Hosting;
@@ -150,6 +149,7 @@ internal static class UiCaptureRunner
                 try
                 {
                     engine.Catalog.Scan(realPluginsDir);
+                    PluginWindowRegistry.RegisterFromPlugins(engine.Catalog.Plugins.Values);
 
                     var themeMgr = new ThemeManager(string.Empty, engine.Database);
                     themeMgr.ApplyTheme(ThemeManager.DarkThemeId, persist: false);
@@ -249,17 +249,15 @@ internal static class UiCaptureRunner
                     WaitAndPump(450);
                     captures.Add(CaptureWindow(win, outputDir, "08_instances_dark.png", "MainWindow:instances", "dark", vm));
 
-                    // 6. EcoFlow Account Extension Window (Dark)
+                    // 6. Dynamically Loaded Plugin Extension Window (Dark)
                     var ecoCtx = vm.CreatePluginWindowContext("ecoflow.delta3", ecoCard.Model);
-                    var ecoWin = new EcoFlowAccountWindow(ecoCtx)
-                    {
-                        WindowStartupLocation = WindowStartupLocation.Manual,
-                        Left = -20000,
-                        Top = -20000,
-                        Width = 860,
-                        Height = 660,
-                        ShowActivated = false,
-                    };
+                    var ecoWin = PluginWindowRegistry.CreateWindow("ecoflow.delta3", "ecoflow_account", ecoCtx);
+                    ecoWin.WindowStartupLocation = WindowStartupLocation.Manual;
+                    ecoWin.Left = -20000;
+                    ecoWin.Top = -20000;
+                    ecoWin.Width = 860;
+                    ecoWin.Height = 660;
+                    ecoWin.ShowActivated = false;
                     ecoWin.Show();
                     WaitAndPump(350);
                     captures.Add(CaptureWindow(ecoWin, outputDir, "06_ecoflow_account_dark.png", "EcoFlowAccountWindow", "dark", vm));

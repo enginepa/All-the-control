@@ -523,6 +523,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void SyncAllSnapshots()
     {
+        PluginWindowRegistry.RegisterFromPlugins(_engine.Catalog.Plugins.Values);
         Devices.Clear();
         foreach (var dev in _engine.Broker.GetAllDevices())
         {
@@ -547,6 +548,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void BuildSupportedCatalog()
     {
+        PluginWindowRegistry.RegisterFromPlugins(_engine.Catalog.Plugins.Values);
         SupportedDevices.Clear();
         foreach (var plugin in _engine.Catalog.Plugins.Values.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase))
         {
