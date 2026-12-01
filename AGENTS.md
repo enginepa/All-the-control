@@ -23,7 +23,7 @@ main/
 │   └── ATC.App/           # WPF-UI 桌面控制台、PluginWindowRegistry、TrayService、ThemeManager、LocalizationService、PowerCountdownWindow
 ├── tests/ATC.Tests/       # 集成与 UI 测试、实机只读探测、UI 逐页截图与可视树审计
 ├── locales/               # 主程序多语言字典（zh_CN.json / en_US.json）
-└── docs/                  # 架构文档、PLUGIN_SPEC.md 与插件开发指南
+└── docs/                  # 项目文档与内部计划
 ```
 
 ---
@@ -52,7 +52,7 @@ dotnet build D:\Project\allthecontrol\main\ATC.sln --no-restore -m:1 --disable-b
 # 2. 编译同级独立插件解决方案（产出各插件 bin/*.dll 与 ui/*.dll）
 dotnet build D:\Project\allthecontrol\plugins\ATC.Plugins.sln --no-restore -m:1 --disable-build-servers
 
-# 3. 运行全量 11 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
+# 3. 运行全量 12 项集成测试（预期输出 DOTNET_ALL_TESTS_PASSED）
 & 'C:\Program Files\dotnet\dotnet.exe' exec D:\Project\allthecontrol\main\tests\ATC.Tests\bin\Debug\net8.0-windows10.0.19041.0\ATC.Tests.dll
 
 # 4. UI 逐页截图与可视树审计（28 张 PNG + ui_audit.json，预期输出 UI_CAPTURE_PASSED）

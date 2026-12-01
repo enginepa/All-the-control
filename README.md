@@ -12,11 +12,7 @@
   </p>
 </div>
 
-<!-- UI 预览占位：将截图复制到 docs/images/ 并替换下方文件名。 -->
-![ATC 深色界面预览](docs/images/atc-ui-dark.png)
-![ATC 浅色界面预览](docs/images/atc-ui-light.png)
-
-可通过下文的 `--capture-ui` 命令生成界面截图与 `ui_audit.json`；从输出中选择深色和浅色截图，放入 `docs/images/` 后替换以上占位链接。
+可通过下文的 `--capture-ui` 命令生成界面截图与 `ui_audit.json`。
 
 ## 为什么选择 ATC
 
@@ -41,9 +37,7 @@ flowchart LR
     Plug86[外部 .NET 插件程序集<br/>x86] -->|AssemblyLoadContext| X86
 ```
 
-`ATC.App` 与 `ATC.Core` 是桌面程序中的不同项目组件；宿主进程加载相应架构的外部插件程序集。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-
-> **文档状态：** `docs/ARCHITECTURE.md` 目前仍包含旧的 TAMP/Python/Qt 方案描述，与当前 .NET 8/WPF 实现不完全一致。上图及本 README 的运行时描述以当前源码为准，该架构文档需要后续校准。
+`ATC.App` 与 `ATC.Core` 是桌面程序中的不同项目组件；宿主进程加载相应架构的外部插件程序集。
 
 ## 快速开始
 
@@ -155,9 +149,7 @@ public sealed class ExampleAdapter : IDeviceAdapter
 
 插件类须有无参构造函数，特性中的 `pluginId` 应与插件清单 ID 对应。`PluginManifest` 支持 `runtime: "dotnet"`、`arch`、`entry_assembly`、`devices_dir`、`locales_dir`、`control_tabs` 与 `ui_windows` 等字段；设备型号和能力应按系列拆分配置，而不是在代码中写死单一型号。
 
-请从 [src/ATC.Sdk](src/ATC.Sdk) 核对真实接口，并阅读 [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md)。
-
-> **规范状态：** `docs/PLUGIN_SPEC.md` 当前仍包含 `adapter.py`、Python runtime 等旧格式，与主仓库当前 C# 插件加载实现不一致。请将该文档作为待校准的历史清单阅读；具体 API 和清单字段以 SDK 源码及当前插件加载器为准，不要照搬 Python 入口示例。
+请从 [src/ATC.Sdk](src/ATC.Sdk)、[src/ATC.Host.Common](src/ATC.Host.Common) 和 [src/ATC.Host.x64](src/ATC.Host.x64) 核对真实接口与加载行为。
 
 ## 本地 API 与外部联动
 

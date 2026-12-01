@@ -11,8 +11,8 @@ Create a maintainable ATC hardware plugin for the user's own device or device fa
 
 Before designing or editing a plugin:
 
-1. Read the repository's `AGENTS.md`, `docs/PLUGIN_SPEC.md`, `src/ATC.Sdk/Adapters/AtcPluginAttribute.cs`, `src/ATC.Sdk/Adapters/IDeviceAdapter.cs`, and the relevant SDK models and host loader.
-2. Compare the prose and examples in `docs/PLUGIN_SPEC.md` with the current source. That document currently contains legacy Python terms such as `adapter.py`, `runtime.sdk.DeviceAdapter`, and Python runtime/package fields. These do not describe the current C# plugin loader. Record the mismatch in the work summary and never generate a Python adapter or invent C# members from those examples.
+1. Read the repository's `AGENTS.md`, `src/ATC.Sdk/Adapters/AtcPluginAttribute.cs`, `src/ATC.Sdk/Adapters/IDeviceAdapter.cs`, and the relevant SDK models and host loader.
+2. Use the checked-out C# source as authoritative; do not infer legacy Python, JavaScript, or other ecosystem APIs.
 3. For API names, signatures, manifest properties, and loading behavior, use the checked-out source as authoritative. Re-read the current files when working in a different repository revision.
 4. Do not assume that a plugin schema field, helper, UI contract, or device capability exists unless it is defined in the current source.
 
@@ -78,7 +78,7 @@ If the user has not already selected a mode, ask them to choose one before inspe
 
 Before delivery, complete all of the following:
 
-1. Re-read `docs/PLUGIN_SPEC.md` as a checklist, mark the items that still apply to the current implementation, and call out stale or contradictory Python requirements rather than satisfying them literally.
+1. Re-read `AGENTS.md` and verify the manifest, adapter, model, and host APIs against the checked-out C# source.
 2. Build the plugin and the base solution. From the repository root, the current baseline command is:
 
    ```powershell

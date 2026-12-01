@@ -11,6 +11,9 @@ data/*
 *.ps1
 /start.bat
 
+# Private, non-tracked future planning document
+/docs/FUTURE_PLAN.md
+
 # Portable distribution & packages
 publish/
 

@@ -12,11 +12,7 @@
   </p>
 </div>
 
-<!-- UI preview placeholders: copy screenshots to docs/images/ and update these filenames. -->
-![ATC dark UI preview](docs/images/atc-ui-dark.png)
-![ATC light UI preview](docs/images/atc-ui-light.png)
-
-Run `--capture-ui` as shown below to generate UI screenshots and `ui_audit.json`. Select dark- and light-theme screenshots from the output, place them in `docs/images/`, and replace the placeholder links above.
+Run `--capture-ui` as shown below to generate UI screenshots and `ui_audit.json`.
 
 ## Why ATC?
 
@@ -41,9 +37,7 @@ flowchart LR
     Plug86[External .NET plugin assembly<br/>x86] -->|AssemblyLoadContext| X86
 ```
 
-`ATC.App` and `ATC.Core` are separate project components in the desktop application; host processes load external plugin assemblies for their architecture. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-> **Documentation status:** `docs/ARCHITECTURE.md` still contains descriptions of an older TAMP/Python/Qt design and does not fully match the current .NET 8/WPF implementation. The diagram and runtime descriptions here follow the current source; the architecture document needs a future update.
+`ATC.App` and `ATC.Core` are separate project components in the desktop application; host processes load external plugin assemblies for their architecture.
 
 ## Quick start
 
@@ -155,9 +149,7 @@ public sealed class ExampleAdapter : IDeviceAdapter
 
 An adapter class needs a parameterless constructor, and its attribute `pluginId` should match the plugin manifest ID. `PluginManifest` supports fields such as `runtime: "dotnet"`, `arch`, `entry_assembly`, `devices_dir`, `locales_dir`, `control_tabs`, and `ui_windows`. Model support and capabilities should cover the device family rather than hard-coding one device.
 
-Check the actual interfaces in [src/ATC.Sdk](src/ATC.Sdk), then read [docs/PLUGIN_SPEC.md](docs/PLUGIN_SPEC.md).
-
-> **Specification status:** `docs/PLUGIN_SPEC.md` still contains older `adapter.py` and Python runtime formats that do not match the current C# plugin loader. Treat it as a historical checklist that needs alignment; use the SDK source and current loader as the authority for APIs and manifest fields. Do not copy its Python entry-point examples.
+Check the actual interfaces and loading behavior in [src/ATC.Sdk](src/ATC.Sdk), [src/ATC.Host.Common](src/ATC.Host.Common), and [src/ATC.Host.x64](src/ATC.Host.x64).
 
 ## Local API and integrations
 
