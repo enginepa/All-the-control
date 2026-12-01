@@ -44,7 +44,7 @@
                   SelectedValue="{Binding SelectedLocale, Mode=TwoWay}" />
       </ui:CardControl>
 
-      <ui:CardControl Icon="{ui:SymbolIcon Alert24}" Margin="0,0,0,16">
+      <ui:CardControl Icon="{ui:SymbolIcon Alert24}" Margin="0,0,0,8">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock Text="{Binding L[settings.tray_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
@@ -57,6 +57,14 @@
                    Appearance="Secondary"
                    Command="{Binding RebuildTrayCommand}" />
       </ui:CardControl>
+
+      <ui:InfoBar Title="{Binding L[settings.tray_title], Mode=OneWay}"
+                  Message="{Binding TrayWarningMessage}"
+                  Severity="Warning"
+                  IsClosable="False"
+                  IsOpen="{Binding HasTrayWarning, Mode=OneWay}"
+                  Visibility="{Binding HasTrayWarning, Converter={StaticResource BoolToVis}}"
+                  Margin="0,0,0,16" />
 
       <!-- HTTP REST + WebSocket Gateway -->
       <TextBlock Text="{Binding L[settings.gateway_section], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />

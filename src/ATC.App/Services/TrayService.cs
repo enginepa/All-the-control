@@ -100,6 +100,24 @@ public sealed class TrayService : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, int tokenInformationLength, out int returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
     private sealed class TrayMessageWindow : WinForms.NativeWindow, IDisposable
     {
         private readonly Func<WinForms.Message, bool> _handler;
@@ -165,6 +183,8 @@ public sealed class TrayService : IDisposable
     public bool IsRegistered { get; private set; }
     public bool UsedGuid { get; private set; }
     public bool IsVersion4 { get; private set; }
+    public uint ProcessIntegrityRid { get; }
+    public bool IsLowIntegrity => ProcessIntegrityRid is > 0 and < 0x2000;
     public Guid TrayGuid => _trayGuid;
     public string? LastError { get; private set; }
 
@@ -182,6 +202,7 @@ public sealed class TrayService : IDisposable
         _logsDirectory = logsDirectory;
 
         _trayGuid = ComputeDeterministicTrayGuid();
+        ProcessIntegrityRid = QueryCurrentProcessIntegrityRid();
         _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
         _msgWindow = new TrayMessageWindow(HandleWindowMessage);
 
@@ -218,8 +239,26 @@ public sealed class TrayService : IDisposable
         var status = IsRegistered ? "Registered" : "NotRegistered";
         var mode = UsedGuid ? $"GUID:{_trayGuid:D}" : $"uID:{TrayIconId}";
         var v4 = IsVersion4 ? "v4" : "legacy";
+        var il = FormatIntegrityLabel(ProcessIntegrityRid);
         var err = string.IsNullOrWhiteSpace(LastError) ? "none" : LastError;
-        return $"{status} ({v4}, {mode}, Icon={iconDim}/{IconSource}, Custom={IconLoaded}, Err={err})";
+        return $"{status} ({v4}, {mode}, Icon={iconDim}/{IconSource}, IL={il}, Err={err})";
+    }
+
+    public string GetTrayWarningMessage()
+    {
+        if (IsRegistered) return string.Empty;
+
+        bool en = string.Equals(_localization.CurrentLocale, "en_US", StringComparison.OrdinalIgnoreCase);
+        if (IsLowIntegrity)
+        {
+            return en
+                ? "Current process is running at Low Integrity Level (IL=0x1000). Windows UIPI blocks taskbar tray registration (Error 5). Copy ATC-Portable to a normal folder outside the sandboxed workspace, or set Medium integrity on ATC.App.exe. Closing the main window will exit ATC cleanly."
+                : "检测到当前进程处于低完整性级别 (Low IL=0x1000)，Windows UIPI 禁止向任务栏注册托盘图标（Error 5）。请将便携包复制到普通目录运行，或对 ATC.App.exe 恢复 Medium 完整性标签；当前托盘未注册，关闭主窗口将直接退出程序，避免后台残留。";
+        }
+
+        return en
+            ? "System tray icon is not currently registered. Closing the main window will exit ATC cleanly instead of staying hidden."
+            : "当前系统托盘图标未注册，关闭主窗口将直接退出程序与驱动宿主，避免无法从托盘找回。";
     }
 
     /// <summary>
@@ -315,8 +354,8 @@ public sealed class TrayService : IDisposable
         }
 
         WriteDiagnosticLog(
-            $"Tray[{phase}] IconLoaded={IconLoaded}({_trayIcon.Width}x{_trayIcon.Height}) " +
-            $"IsRegistered={IsRegistered} UsedGuid={UsedGuid} Version4={IsVersion4} " +
+            $"Tray[{phase}] IconLoaded={IconLoaded}({_trayIcon.Width}x{_trayIcon.Height}/{IconSource}) " +
+            $"IL={FormatIntegrityLabel(ProcessIntegrityRid)} IsRegistered={IsRegistered} UsedGuid={UsedGuid} Version4={IsVersion4} " +
             $"Guid={_trayGuid:D} Shell_TrayWnd=0x{trayWnd.ToInt64():X} LastError={LastError ?? "none"}");
     }
 
@@ -540,7 +579,8 @@ public sealed class TrayService : IDisposable
                 _localization,
                 _exitApplication,
                 RebuildAndTestTray,
-                GetDiagnosticSummary);
+                GetDiagnosticSummary,
+                GetTrayWarningMessage);
             _window = new MainWindow(_viewModel, _themeManager);
             _window.Closed += OnMainWindowClosed;
             _themeManager.ApplyTheme(_themeManager.ActiveThemeId, _window, persist: false);
@@ -599,6 +639,13 @@ public sealed class TrayService : IDisposable
 
         _viewModel?.Dispose();
         _viewModel = null;
+
+        if (!_disposed && !IsRegistered)
+        {
+            WriteDiagnosticLog("Tray[close_guard] Tray icon is not registered; exiting ATC cleanly on MainWindow close.");
+            DispatchOnUi(_exitApplication);
+            return;
+        }
 
         if (!_disposed && !_shownTrayHintOnce)
         {
@@ -727,6 +774,58 @@ public sealed class TrayService : IDisposable
 
     private static string Truncate(string s, int maxLen) =>
         string.IsNullOrEmpty(s) ? string.Empty : (s.Length <= maxLen ? s : s[..maxLen]);
+
+    private static uint QueryCurrentProcessIntegrityRid()
+    {
+        if (!OperatingSystem.IsWindows()) return 0;
+        IntPtr hToken = IntPtr.Zero;
+        try
+        {
+            const uint TokenQuery = 0x0008;
+            const int TokenIntegrityLevel = 25;
+            if (!OpenProcessToken(System.Diagnostics.Process.GetCurrentProcess().Handle, TokenQuery, out hToken))
+            {
+                return 0;
+            }
+            GetTokenInformation(hToken, TokenIntegrityLevel, IntPtr.Zero, 0, out int len);
+            if (len <= 0) return 0;
+            IntPtr buf = Marshal.AllocHGlobal(len);
+            try
+            {
+                if (!GetTokenInformation(hToken, TokenIntegrityLevel, buf, len, out _))
+                {
+                    return 0;
+                }
+                IntPtr pSid = Marshal.ReadIntPtr(buf);
+                if (pSid == IntPtr.Zero) return 0;
+                byte subCount = Marshal.ReadByte(GetSidSubAuthorityCount(pSid));
+                if (subCount == 0) return 0;
+                return unchecked((uint)Marshal.ReadInt32(GetSidSubAuthority(pSid, (uint)(subCount - 1))));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buf);
+            }
+        }
+        catch
+        {
+            return 0;
+        }
+        finally
+        {
+            if (hToken != IntPtr.Zero) CloseHandle(hToken);
+        }
+    }
+
+    private static string FormatIntegrityLabel(uint rid) => rid switch
+    {
+        0 => "Unknown",
+        < 0x1000 => $"Untrusted(0x{rid:X})",
+        < 0x2000 => $"Low(0x{rid:X})",
+        < 0x3000 => $"Medium(0x{rid:X})",
+        < 0x4000 => $"High(0x{rid:X})",
+        _ => $"System(0x{rid:X})",
+    };
 
     private static void DispatchOnUi(Action action)
     {

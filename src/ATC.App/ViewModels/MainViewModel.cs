@@ -66,6 +66,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _debugPayloadJson = "{\n  \n}";
     private string _debugResponseJson = string.Empty;
     private string _trayStatusSummary = string.Empty;
+    private string _trayWarningMessage = string.Empty;
 
     public LocalizationService L { get; }
     public IReadOnlyList<LocaleDescriptor> AvailableLocales => L.AvailableLocales;
@@ -150,6 +151,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DebugPayloadJson { get => _debugPayloadJson; set => SetField(ref _debugPayloadJson, value); }
     public string DebugResponseJson { get => _debugResponseJson; private set => SetField(ref _debugResponseJson, value); }
     public string TrayStatusSummary { get => _trayStatusSummary; private set => SetField(ref _trayStatusSummary, value); }
+    public string TrayWarningMessage
+    {
+        get => _trayWarningMessage;
+        private set
+        {
+            if (SetField(ref _trayWarningMessage, value))
+            {
+                OnPropertyChanged(nameof(HasTrayWarning));
+            }
+        }
+    }
+    public bool HasTrayWarning => !string.IsNullOrWhiteSpace(_trayWarningMessage);
 
     public string PluginCountSummary => L.CurrentLocale == "en_US"
         ? $"{_engine.Catalog.Plugins.Count} .NET Plugins · {SupportedDevices.Count} Models"
@@ -275,7 +288,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         LocalizationService? localization = null,
         Action? exitApplication = null,
         Func<string>? rebuildTrayAction = null,
-        Func<string>? getTrayStatus = null)
+        Func<string>? getTrayStatus = null,
+        Func<string>? getTrayWarning = null)
     {
         _engine = engine;
         _themeManager = themeManager;
@@ -283,6 +297,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _isDarkTheme = themeManager.IsDark;
         _statusMessage = L["app.status_ready"];
         _trayStatusSummary = getTrayStatus?.Invoke() ?? "Tray ready";
+        _trayWarningMessage = getTrayWarning?.Invoke() ?? string.Empty;
 
         _gatewayBindAddress = engine.GatewayOptions.BindAddress;
         _gatewayPort = engine.Gateway.ActualPort > 0 ? engine.Gateway.ActualPort : engine.GatewayOptions.Port;
@@ -355,6 +370,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 if (rebuildTrayAction is null) return;
                 TrayStatusSummary = rebuildTrayAction();
+                TrayWarningMessage = getTrayWarning?.Invoke() ?? string.Empty;
                 StatusMessage = $"托盘诊断结果: {TrayStatusSummary}";
             },
             () => rebuildTrayAction is not null);
