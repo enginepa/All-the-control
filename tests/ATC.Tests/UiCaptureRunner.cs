@@ -190,37 +190,84 @@ internal static class UiCaptureRunner
                     vm.IsDarkTheme = true;
                     WaitAndPump(350);
 
-                    // 2. Control page - EcoFlow DELTA 3 (Basic Controls & Telemetry + Raw Config/Debug Tab)
+                    // 2. Control page - EcoFlow DELTA 3 (Plugin-managed tabs + outer collapsible telemetry drawer)
                     var ecoCard = vm.Devices.First(d => d.PluginId.Equals("ecoflow.delta3", StringComparison.OrdinalIgnoreCase));
                     var inphicCard = vm.Devices.First(d => d.PluginId.Equals("inphic.mouse", StringComparison.OrdinalIgnoreCase));
                     var langtuCard = vm.Devices.First(d => d.PluginId.Equals("langtu.l1", StringComparison.OrdinalIgnoreCase));
 
+                    // 2a. EcoFlow: Power tab (default collapsed drawer -> shows ← handle + only Power & Account tabs)
+                    vm.IsDeveloperMode = false;
+                    vm.IsTelemetryDrawerExpanded = false;
                     vm.SelectedDevice = ecoCard;
                     win.NavigateTo("control");
                     WaitAndPump(450);
-                    SelectFirstTabControlIndex(win, 0);
-                    WaitAndPump(250);
-                    captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_dark.png", "MainWindow:control(ecoflow:basic)", "dark", vm));
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "power");
+                    WaitAndPump(300);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_dark.png", "MainWindow:control(ecoflow:power:collapsed)", "dark", vm));
 
-                    SelectFirstTabControlIndex(win, 2);
-                    WaitAndPump(250);
+                    // 2b. EcoFlow: Power tab with right telemetry drawer expanded + dirty control highlight
+                    vm.IsTelemetryDrawerExpanded = true;
+                    var ecoChargeSlider = vm.SelectedDeviceControls.FirstOrDefault(c => c.ControlId == "ac_charge_watts");
+                    if (ecoChargeSlider is not null) ecoChargeSlider.NumericValue = 900;
+                    WaitAndPump(450);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_drawer_dark.png", "MainWindow:control(ecoflow:power:drawer_expanded)", "dark", vm));
+                    ecoChargeSlider?.SyncFromHardware(300, force: true);
+
+                    // 2c. EcoFlow: Account & Auth tab (drawer stays expanded across tabs!)
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "account");
+                    WaitAndPump(300);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_account_dark.png", "MainWindow:control(ecoflow:account:drawer_expanded)", "dark", vm));
+
+                    // 2d. EcoFlow: Light theme with drawer expanded + dirty badge check
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "power");
+                    vm.IsDarkTheme = false;
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_drawer_light.png", "MainWindow:control(ecoflow:power:drawer_light)", "light", vm));
+                    vm.IsDarkTheme = true;
+                    WaitAndPump(300);
+
+                    // 2e. EcoFlow: Developer Mode enabled -> Debug tab with dirty RawConfigJson indicator
+                    vm.IsTelemetryDrawerExpanded = false;
+                    vm.IsDeveloperMode = true;
+                    WaitAndPump(350);
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.IsDebugKind);
+                    vm.RawConfigJson = vm.RawConfigJson + "\n";
+                    WaitAndPump(300);
                     captures.Add(CaptureWindow(win, outputDir, "02_control_ecoflow_debug_dark.png", "MainWindow:control(ecoflow:debug)", "dark", vm));
-
-                    // 2b. Control page - INPHIC IN9 PRO (Basic + Keymap/Macro Tab)
-                    vm.SelectedDevice = inphicCard;
-                    SelectFirstTabControlIndex(win, 0);
-                    WaitAndPump(300);
-                    captures.Add(CaptureWindow(win, outputDir, "02_control_inphic_dark.png", "MainWindow:control(inphic:basic)", "dark", vm));
-
-                    SelectFirstTabControlIndex(win, 1);
+                    vm.ReloadRawConfigCommand.Execute(null);
+                    vm.IsDeveloperMode = false;
                     WaitAndPump(250);
-                    captures.Add(CaptureWindow(win, outputDir, "02_control_inphic_keymap_dark.png", "MainWindow:control(inphic:keymap)", "dark", vm));
 
-                    // 2c. Control page - LANGTU-L1 K600T (with RGB Matrix)
+                    // 2f. Control page - INPHIC IN9 PRO (Basic + Keymap with drawer + Lighting with RGB Matrix)
+                    vm.SelectedDevice = inphicCard;
+                    vm.IsTelemetryDrawerExpanded = false;
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "basic");
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_inphic_dark.png", "MainWindow:control(inphic:basic:collapsed)", "dark", vm));
+
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "keymap");
+                    vm.IsTelemetryDrawerExpanded = true;
+                    WaitAndPump(450);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_inphic_keymap_dark.png", "MainWindow:control(inphic:keymap:drawer_expanded)", "dark", vm));
+
+                    vm.IsTelemetryDrawerExpanded = false;
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "lighting");
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_inphic_lighting_dark.png", "MainWindow:control(inphic:lighting:collapsed)", "dark", vm));
+
+                    // 2g. Control page - LANGTU-L1 K600T (Lighting & RGB Matrix + Keymap/Macro with drawer)
                     vm.SelectedDevice = langtuCard;
-                    SelectFirstTabControlIndex(win, 0);
+                    vm.IsTelemetryDrawerExpanded = false;
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "lighting");
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_langtu_dark.png", "MainWindow:control(langtu:lighting:collapsed)", "dark", vm));
+
+                    vm.SelectedControlTab = vm.SelectedDeviceTabs.FirstOrDefault(t => t.Id == "keymap");
+                    vm.IsTelemetryDrawerExpanded = true;
+                    WaitAndPump(450);
+                    captures.Add(CaptureWindow(win, outputDir, "02_control_langtu_keymap_dark.png", "MainWindow:control(langtu:keymap:drawer_expanded)", "dark", vm));
+                    vm.IsTelemetryDrawerExpanded = false;
                     WaitAndPump(300);
-                    captures.Add(CaptureWindow(win, outputDir, "02_control_langtu_dark.png", "MainWindow:control(langtu:basic)", "dark", vm));
 
                     // 3. Supported Devices Catalog (Brand mode Dark & Light + Plugin mode Dark)
                     vm.CatalogGroupingMode = CatalogGroupingMode.ByBrand;
@@ -534,6 +581,22 @@ internal static class UiCaptureRunner
                 ["light_mode"] = "ambilight",
                 ["brightness"] = 5,
                 ["speed"] = 4,
+                ["keymap_bindings"] = new List<Dictionary<string, object?>>
+                {
+                    new() { ["key_id"] = "F1", ["action_type"] = "keycode", ["value"] = "F12" },
+                    new()
+                    {
+                        ["key_id"] = "Q",
+                        ["action_type"] = "macro",
+                        ["repeat_times"] = 2,
+                        ["value"] = new List<Dictionary<string, object>>
+                        {
+                            new() { ["key"] = "Ctrl", ["delay_ms"] = 15 },
+                            new() { ["key"] = "C", ["delay_ms"] = 20 },
+                            new() { ["key"] = "Enter", ["delay_ms"] = 25 },
+                        },
+                    },
+                },
             },
             LastTelemetry = new TelemetrySnapshot
             {
@@ -824,22 +887,6 @@ internal static class UiCaptureRunner
             }
         });
         found?.ScrollToBottom();
-    }
-
-    private static void SelectFirstTabControlIndex(DependencyObject root, int index)
-    {
-        TabControl? found = null;
-        TraverseVisualTree(root, (fe, _) =>
-        {
-            if (found is null && fe is TabControl tc && tc.IsVisible)
-            {
-                found = tc;
-            }
-        });
-        if (found is not null && index >= 0 && index < found.Items.Count)
-        {
-            found.SelectedIndex = index;
-        }
     }
 
     private static ThemeContrastInfo EvaluateThemeContrast(bool isDark, WpfColor surfaceColor)

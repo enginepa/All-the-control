@@ -123,6 +123,9 @@ internal static class Program
             await TestDeviceGroupsManualMergeSplitAndCatalogModesAsync(engine, realPluginsDir, realLocalesDir);
             Log("[PASS] Test 9: Custom Device Groups + Manual Merge/Split SQLite persistence + Brand/Plugin Master-Detail Catalog + Demoted Instances.");
 
+            await TestControlPageRefactorAndTelemetryInteractionFixesAsync(realPluginsDir, realLocalesDir);
+            Log("[PASS] Test 10: ControlPage plugin-declared tabs + outer collapsible telemetry drawer (#7) + dirty guard (#12) + slider snap/F0 (#13) + in-place metric updates (#14) + keymap SQLite persistence (#15).");
+
             Log("DOTNET_ALL_TESTS_PASSED");
             return 0;
         }
@@ -840,6 +843,279 @@ internal static class Program
         finally
         {
             try { Directory.Delete(tempCatData, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task TestControlPageRefactorAndTelemetryInteractionFixesAsync(
+        string realPluginsDir,
+        string realLocalesDir)
+    {
+        var tempData = Path.Combine(Path.GetTempPath(), "atc_ctrl_refactor_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempData);
+        try
+        {
+            var paths = new PortablePaths(AppContext.BaseDirectory, tempData, realPluginsDir, realLocalesDir);
+            await using var eng = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+
+            var ecoPlugin = eng.Catalog.Plugins["ecoflow.delta3"];
+            var inphicPlugin = eng.Catalog.Plugins["inphic.mouse"];
+            var langtuPlugin = eng.Catalog.Plugins["langtu.l1"];
+
+            // Seed all 3 real-plugin logical devices in Broker + SQLite
+            var now = DateTimeOffset.UtcNow;
+            var ecoDev = new LogicalDevice
+            {
+                LogicalDeviceId = "ecoflow.delta3:sn:T10ECO",
+                PluginId = "ecoflow.delta3",
+                DeviceProfileId = "delta3",
+                DisplayName = "EcoFlow DELTA 3 T10",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Ble,
+                Capabilities = ecoPlugin.GetEffectiveCapabilities("delta3"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(ecoPlugin.GetEffectiveCapabilities("delta3")),
+                Config = new() { ["ac_output"] = true, ["ac_charge_watts"] = 300 },
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 88,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["ac_out_open"] = new() { Key = "ac_out_open", Value = true, UpdatedAtUtc = now },
+                        ["ac_in_chg_pow_max"] = new() { Key = "ac_in_chg_pow_max", Value = 300, Unit = "W", UpdatedAtUtc = now },
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 88, Unit = "%", UpdatedAtUtc = now },
+                    },
+                },
+            };
+
+            var inphicDev = new LogicalDevice
+            {
+                LogicalDeviceId = "inphic.mouse:hw:T10INPHIC",
+                PluginId = "inphic.mouse",
+                DeviceProfileId = "in9_pro",
+                DisplayName = "INPHIC IN9 PRO T10",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Dongle24G,
+                Capabilities = inphicPlugin.GetEffectiveCapabilities("in9_pro"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(inphicPlugin.GetEffectiveCapabilities("in9_pro")),
+                Config = new() { ["dpi_stage_6"] = 26000, ["idle_sleep_min"] = 1.5, ["light_mode"] = "neon" },
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 75,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 75, Unit = "%", UpdatedAtUtc = now },
+                        ["polling_rate_hz"] = new() { Key = "polling_rate_hz", Value = 1000, Unit = "Hz", UpdatedAtUtc = now },
+                    },
+                },
+            };
+
+            var langtuDev = new LogicalDevice
+            {
+                LogicalDeviceId = "langtu.l1:sn:T10LANGTU",
+                PluginId = "langtu.l1",
+                DeviceProfileId = "l1_k600t",
+                DisplayName = "LANGTU-L1 T10",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Wired,
+                Capabilities = langtuPlugin.GetEffectiveCapabilities("l1_k600t"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(langtuPlugin.GetEffectiveCapabilities("l1_k600t")),
+                Config = new() { ["light_mode"] = "ambilight", ["brightness"] = 5 },
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["brightness"] = new() { Key = "brightness", Value = 5, UpdatedAtUtc = now },
+                        ["light_mode"] = new() { Key = "light_mode", Value = "ambilight", UpdatedAtUtc = now },
+                    },
+                },
+            };
+
+            eng.Database.UpsertLogicalDevice(ecoDev);
+            eng.Database.UpsertLogicalDevice(inphicDev);
+            eng.Database.UpsertLogicalDevice(langtuDev);
+
+            // Re-open engine so Broker holds these persisted devices cleanly
+            await using var eng2 = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            PluginWindowRegistry.RegisterFromPlugins(eng2.Catalog.Plugins.Values);
+            var themeMgr = new ThemeManager("", eng2.Database);
+            var loc = new LocalizationService(realLocalesDir, eng2.Database);
+            using var vm = new MainViewModel(eng2, themeMgr, loc);
+
+            // --- Issue #7: Plugin-declared tabs + default collapsed right drawer + Developer Mode ---
+            Assert(!vm.IsTelemetryDrawerExpanded, "Right telemetry drawer must be collapsed by default.");
+            Assert(vm.TelemetryDrawerArrowGlyph == "←", "Collapsed drawer handle arrow must point left (←).");
+            vm.ToggleTelemetryDrawerCommand.Execute(null);
+            Assert(vm.IsTelemetryDrawerExpanded && vm.TelemetryDrawerArrowGlyph == "→", "Expanded drawer handle arrow must point right (→).");
+            vm.ToggleTelemetryDrawerCommand.Execute(null);
+            Assert(!vm.IsTelemetryDrawerExpanded, "Drawer must collapse cleanly on second toggle.");
+
+            Assert(!vm.IsDeveloperMode, "Developer mode must be disabled by default.");
+
+            var ecoCard = vm.Devices.First(d => d.LogicalDeviceId == ecoDev.LogicalDeviceId);
+            var inphicCard = vm.Devices.First(d => d.LogicalDeviceId == inphicDev.LogicalDeviceId);
+            var langtuCard = vm.Devices.First(d => d.LogicalDeviceId == langtuDev.LogicalDeviceId);
+
+            // EcoFlow: only power + account tabs when developer mode is off
+            vm.SelectedDevice = ecoCard;
+            var ecoTabIds = vm.SelectedDeviceTabs.Select(t => t.Id).ToList();
+            Assert(ecoTabIds.SequenceEqual(["power", "account"]),
+                $"EcoFlow tabs expected [power, account], got [{string.Join(", ", ecoTabIds)}].");
+            Assert(!vm.HasHeaderPluginWindows, "EcoFlow account window is hosted in Account tab, not duplicated in header.");
+
+            // INPHIC: basic + keymap + lighting tabs, controls properly partitioned
+            vm.SelectedDevice = inphicCard;
+            var inphicTabIds = vm.SelectedDeviceTabs.Select(t => t.Id).ToList();
+            Assert(inphicTabIds.SequenceEqual(["basic", "keymap", "lighting"]),
+                $"INPHIC tabs expected [basic, keymap, lighting], got [{string.Join(", ", inphicTabIds)}].");
+            var inphicLightTab = vm.SelectedDeviceTabs.First(t => t.Id == "lighting");
+            var inphicBasicTab = vm.SelectedDeviceTabs.First(t => t.Id == "basic");
+            Assert(inphicLightTab.ShowRgbMatrix && inphicLightTab.Controls.Any(c => c.ControlId == "light_mode"),
+                "INPHIC lighting tab must host light_mode and RGB Matrix.");
+            Assert(inphicBasicTab.Controls.Any(c => c.ControlId == "dpi_stage_6") && !inphicBasicTab.Controls.Any(c => c.ControlId == "light_mode"),
+                "INPHIC basic tab must host DPI controls without duplicating lighting controls.");
+
+            // LANGTU: lighting + keymap + basic tabs
+            vm.SelectedDevice = langtuCard;
+            var langtuTabIds = vm.SelectedDeviceTabs.Select(t => t.Id).ToList();
+            Assert(langtuTabIds.SequenceEqual(["lighting", "keymap", "basic"]),
+                $"LANGTU tabs expected [lighting, keymap, basic], got [{string.Join(", ", langtuTabIds)}].");
+
+            // Enabling Developer Mode appends debug tab and persists to SQLite
+            vm.IsDeveloperMode = true;
+            Assert(eng2.Database.GetSetting("developer_mode") == "true", "Developer mode must persist to SQLite.");
+            Assert(vm.SelectedDeviceTabs.Any(t => t.Id == "debug" && t.IsDebugKind), "Enabling developer mode must append debug tab.");
+            vm.IsDeveloperMode = false;
+            Assert(!vm.SelectedDeviceTabs.Any(t => t.IsDebugKind), "Disabling developer mode must hide debug tab.");
+
+            // --- Issue #13: Slider tick alignment & F0 integer formatting ---
+            vm.SelectedDevice = inphicCard;
+            var dpi6 = vm.SelectedDeviceControls.First(c => c.ControlId == "dpi_stage_6");
+            Assert(dpi6.IsIntegerStep && Math.Abs(dpi6.Step - 1.0) < 1e-9, "Integer DPI control must have integer Step=1.");
+            Assert(dpi6.FormattedNumericValue == "26000", $"DPI 6 formatted value expected '26000', got '{dpi6.FormattedNumericValue}'.");
+            dpi6.NumericValue = 12345.67;
+            Assert(Math.Abs(dpi6.NumericValue - 12346) < 1e-6 && dpi6.FormattedNumericValue == "12346",
+                $"Integer slider must snap and format F0 (got val={dpi6.NumericValue}, fmt='{dpi6.FormattedNumericValue}').");
+
+            var idleSleep = vm.SelectedDeviceControls.First(c => c.ControlId == "idle_sleep_min");
+            Assert(!idleSleep.IsIntegerStep && Math.Abs(idleSleep.Step - 0.1) < 1e-9, "Float control must preserve decimal Step=0.1.");
+            Assert(idleSleep.FormattedNumericValue == "1.5", $"Float control formatted value expected '1.5', got '{idleSleep.FormattedNumericValue}'.");
+
+            // --- Issue #12: Dirty guard for ControlItemViewModel & RawConfigJson ---
+            vm.SelectedDevice = ecoCard;
+            var acWatts = vm.SelectedDeviceControls.First(c => c.ControlId == "ac_charge_watts");
+            var acToggle = vm.SelectedDeviceControls.First(c => c.ControlId == "ac_output");
+            Assert(!acWatts.IsDirty && !acToggle.IsDirty && !vm.HasDirtyControls, "Freshly loaded controls must start clean.");
+
+            acWatts.NumericValue = 900;
+            Assert(acWatts.IsDirty && vm.HasDirtyControls && vm.DirtyControlsCount == 1,
+                "Editing slider must mark control dirty.");
+
+            // Passive telemetry arrives with old/different values -> dirty control must NOT be overwritten, clean control MUST update!
+            eng2.Broker.UpdateDeviceProfileAndStatus(
+                ecoDev.LogicalDeviceId,
+                DeviceStatus.Online,
+                telemetry: new TelemetrySnapshot
+                {
+                    BatteryPercent = 87,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["ac_out_open"] = new() { Key = "ac_out_open", Value = false, UpdatedAtUtc = now.AddSeconds(5) },
+                        ["ac_in_chg_pow_max"] = new() { Key = "ac_in_chg_pow_max", Value = 400, Unit = "W", UpdatedAtUtc = now.AddSeconds(5) },
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 87, Unit = "%", UpdatedAtUtc = now.AddSeconds(5) },
+                    },
+                });
+            Assert(Math.Abs(acWatts.NumericValue - 900) < 1e-6 && acWatts.IsDirty,
+                $"Passive telemetry must NOT overwrite dirty slider (got {acWatts.NumericValue}).");
+            Assert(acToggle.BoolValue == false && !acToggle.IsDirty,
+                "Passive telemetry must still update clean toggle controls.");
+
+            // RawConfigJson dirty guard
+            Assert(!vm.IsRawConfigDirty, "Initial RawConfigJson must be clean.");
+            var editedJson = "{\n  \"ac_output\": true,\n  \"custom_edit\": 123\n}";
+            vm.RawConfigJson = editedJson;
+            Assert(vm.IsRawConfigDirty, "Editing RawConfigJson must mark IsRawConfigDirty=true.");
+            eng2.Broker.UpdateDeviceConfig(ecoDev.LogicalDeviceId, new Dictionary<string, object?> { ["passive_key"] = 99 }, merge: true);
+            Assert(vm.RawConfigJson == editedJson && vm.IsRawConfigDirty,
+                "Passive DeviceUpdated must NOT overwrite dirty RawConfigJson.");
+
+            // Manual reload clears RawConfigJson dirty flag
+            vm.ReloadRawConfigCommand.Execute(null);
+            Assert(!vm.IsRawConfigDirty && vm.RawConfigJson.Contains("passive_key"),
+                "Manual ReloadRawConfigCommand must clear dirty flag and reload SQLite config.");
+
+            // MarkClean (apply) or force sync clears dirty control flag
+            acWatts.MarkClean();
+            Assert(!acWatts.IsDirty, "MarkClean must clear control dirty flag.");
+            acWatts.SyncFromHardware(400, force: true);
+            Assert(Math.Abs(acWatts.NumericValue - 400) < 1e-6 && !acWatts.IsDirty, "Force hardware sync must apply value and clear dirty flag.");
+
+            // --- Issue #14: In-place MetricRowViewModel updates without CollectionChanged Reset ---
+            var battRowRef = vm.SelectedDeviceMetrics.First(m => m.Key == "battery_percent");
+            int resetEvents = 0;
+            int valueChangedEvents = 0;
+            vm.SelectedDeviceMetrics.CollectionChanged += (_, e) =>
+            {
+                if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resetEvents++;
+            };
+            battRowRef.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MetricRowViewModel.ValueWithUnit)) valueChangedEvents++;
+            };
+
+            eng2.Broker.UpdateDeviceProfileAndStatus(
+                ecoDev.LogicalDeviceId,
+                DeviceStatus.Online,
+                telemetry: new TelemetrySnapshot
+                {
+                    BatteryPercent = 86,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["ac_out_open"] = new() { Key = "ac_out_open", Value = false, UpdatedAtUtc = now.AddSeconds(12) },
+                        ["ac_in_chg_pow_max"] = new() { Key = "ac_in_chg_pow_max", Value = 450, Unit = "W", UpdatedAtUtc = now.AddSeconds(12) },
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 86, Unit = "%", UpdatedAtUtc = now.AddSeconds(12) },
+                    },
+                });
+            Assert(resetEvents == 0, $"In-place telemetry update must trigger 0 Reset events, got {resetEvents}.");
+            Assert(ReferenceEquals(battRowRef, vm.SelectedDeviceMetrics.First(m => m.Key == "battery_percent")),
+                "MetricRowViewModel instance identity must be preserved across telemetry updates.");
+            Assert(battRowRef.ValueWithUnit == "86 %" && valueChangedEvents > 0,
+                $"MetricRowViewModel must update in-place and notify ValueWithUnit (got '{battRowRef.ValueWithUnit}').");
+
+            // --- Issue #15: Keymap & Macro SQLite persistence & round-trip restore ---
+            vm.SelectedDevice = langtuCard;
+            var (ltKeys, ltActs, _) = KeymapBindingViewModel.GetPresetsForPlugin("langtu.l1");
+            var customRows = new List<KeymapBindingViewModel>
+            {
+                new("F3", "keycode", "F9", ltKeys, ltActs, _ => { }),
+                new("W", "macro", "", ltKeys, ltActs, _ => { }, repeatTimes: 4, macroStepsText: "Q:15, E:25, Space:40"),
+            };
+            var serializedKeymap = KeymapBindingViewModel.SerializeBindings(customRows);
+            eng2.Broker.UpdateDeviceConfig(langtuDev.LogicalDeviceId, new Dictionary<string, object?> { ["keymap_bindings"] = serializedKeymap }, merge: true);
+
+            // Switch away to EcoFlow and switch back to LANGTU -> must restore persisted custom keymap & macro!
+            vm.SelectedDevice = ecoCard;
+            vm.SelectedDevice = langtuCard;
+            Assert(vm.KeymapBindings.Count == 2, $"Expected 2 restored keymap rows, got {vm.KeymapBindings.Count}.");
+            Assert(vm.KeymapBindings[0].KeyId == "F3" && vm.KeymapBindings[0].ActionType == "keycode" && vm.KeymapBindings[0].Value == "F9",
+                "Restored single-key remap mismatch.");
+            Assert(vm.KeymapBindings[1].KeyId == "W" && vm.KeymapBindings[1].IsMacro && vm.KeymapBindings[1].RepeatTimes == 4 && vm.KeymapBindings[1].MacroStepsText == "Q:15, E:25, Space:40",
+                $"Restored macro binding mismatch: key={vm.KeymapBindings[1].KeyId}, repeat={vm.KeymapBindings[1].RepeatTimes}, steps='{vm.KeymapBindings[1].MacroStepsText}'.");
+
+            // Full SQLite cold-reload round-trip (JsonElement deserialization path)
+            await using var eng3 = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            using var vm3 = new MainViewModel(eng3, new ThemeManager("", eng3.Database), new LocalizationService(realLocalesDir, eng3.Database));
+            vm3.SelectedDevice = vm3.Devices.First(d => d.LogicalDeviceId == langtuDev.LogicalDeviceId);
+            Assert(vm3.KeymapBindings.Count == 2 &&
+                   vm3.KeymapBindings[1].IsMacro &&
+                   vm3.KeymapBindings[1].RepeatTimes == 4 &&
+                   vm3.KeymapBindings[1].MacroStepsText == "Q:15, E:25, Space:40",
+                "SQLite cold reload must restore persisted keymap_bindings (JsonElement) accurately.");
+        }
+        finally
+        {
+            try { Directory.Delete(tempData, recursive: true); } catch { }
         }
     }
 

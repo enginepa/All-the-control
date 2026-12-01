@@ -9,20 +9,20 @@
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
   </Page.Resources>
 
-  <Grid Margin="24,18,24,20">
+  <Grid Margin="24,18,16,20">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <!-- Selected Device Header Card (with Plugin Extension Window launcher + Refresh) -->
-    <ui:Card Grid.Row="0" Padding="16" Margin="0,0,0,12">
+    <!-- Selected Device Header Card -->
+    <ui:Card Grid.Row="0" Padding="16" Margin="0,0,8,12">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-          <ItemsControl ItemsSource="{Binding SelectedDevicePluginWindows}"
-                        Visibility="{Binding HasSelectedDevicePluginWindows, Converter={StaticResource BoolToVis}}"
-                        Margin="0,0,8,0">
+          <ItemsControl ItemsSource="{Binding HeaderPluginWindows}"
+                        Visibility="{Binding HasHeaderPluginWindows, Converter={StaticResource BoolToVis}}"
+                        Margin="0,0,6,0">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" />
@@ -53,7 +53,13 @@
           <ui:Button Content="{Binding L[control.reconnect], Mode=OneWay}"
                      Icon="{ui:SymbolIcon PlugConnected24}"
                      Appearance="Secondary"
-                     Command="{Binding SelectedDevice.ReconnectCommand}" />
+                     Command="{Binding SelectedDevice.ReconnectCommand}"
+                     Margin="0,0,8,0" />
+          <ui:Button Icon="{ui:SymbolIcon Code24}"
+                     Appearance="{Binding DeveloperModeButtonAppearance}"
+                     ToolTip="{Binding L[control.dev_mode_tooltip], Mode=OneWay}"
+                     Command="{Binding ToggleDeveloperModeCommand}"
+                     Padding="10,7" />
         </StackPanel>
 
         <StackPanel>
@@ -82,114 +88,594 @@
                 IsClosable="False"
                 IsOpen="{Binding HasNoSelectedDevice, Mode=OneWay}"
                 Visibility="{Binding HasNoSelectedDevice, Converter={StaticResource BoolToVis}}"
-                Margin="0,0,0,12" />
+                Margin="0,0,8,12" />
 
-    <!-- Multi-Tab Device Workbench -->
-    <TabControl Grid.Row="2" Visibility="{Binding HasSelectedDevice, Converter={StaticResource BoolToVis}}">
-      <!-- Tab 1: Basic Controls & Live Telemetry -->
-      <TabItem Header="{Binding L[control.tab_basic], Mode=OneWay}">
-        <Grid Margin="0,12,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="1.25*" />
-            <ColumnDefinition Width="14" />
-            <ColumnDefinition Width="1*" />
-          </Grid.ColumnDefinitions>
+    <!-- Main Workbench: Plugin-Managed Tabs + Outer Collapsible Right Telemetry Drawer -->
+    <Grid Grid.Row="2" Visibility="{Binding HasSelectedDevice, Converter={StaticResource BoolToVis}}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
 
-          <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="0,0,8,0">
-            <StackPanel>
-              <TextBlock Text="{Binding L[control.switches_header], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,10" />
-              <ItemsControl ItemsSource="{Binding SelectedDeviceControls}" Margin="0,0,0,14">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <ui:CardControl Margin="0,0,0,8">
-                      <ui:CardControl.Header>
-                        <StackPanel Margin="0,0,12,0">
-                          <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                          <TextBlock Text="{Binding ControlId}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                        </StackPanel>
-                      </ui:CardControl.Header>
-
-                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ui:ToggleSwitch IsChecked="{Binding BoolValue, Mode=TwoWay}"
-                                         OnContent="{Binding DataContext.L[control.toggle_on], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                         OffContent="{Binding DataContext.L[control.toggle_off], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                         Margin="0,0,10,0"
-                                         Visibility="{Binding IsToggle, Converter={StaticResource BoolToVis}}" />
-
-                        <StackPanel Orientation="Horizontal"
-                                    VerticalAlignment="Center"
-                                    Margin="0,0,10,0"
-                                    Visibility="{Binding IsSlider, Converter={StaticResource BoolToVis}}">
-                          <Slider Width="150"
-                                  Minimum="{Binding MinValue}"
-                                  Maximum="{Binding MaxValue}"
-                                  Value="{Binding NumericValue, Mode=TwoWay}"
-                                  VerticalAlignment="Center" />
-                          <TextBlock Text="{Binding NumericValue}"
-                                     Width="46"
-                                     TextAlignment="Right"
-                                     VerticalAlignment="Center"
-                                     Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                        </StackPanel>
-
-                        <ComboBox Width="150"
-                                  ItemsSource="{Binding Options}"
-                                  SelectedItem="{Binding StringValue, Mode=TwoWay}"
-                                  Margin="0,0,10,0"
-                                  Visibility="{Binding IsSelect, Converter={StaticResource BoolToVis}}" />
-
-                        <ui:Button Content="{Binding DataContext.L[control.btn_apply], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                   Appearance="Secondary"
-                                   Command="{Binding ApplyCommand}" />
-                      </StackPanel>
-                    </ui:CardControl>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-
-              <ui:CardExpander IsExpanded="True"
-                               Visibility="{Binding SelectedDevice.SupportsRgbMatrix, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
-                <ui:CardExpander.Icon>
-                  <ui:SymbolIcon Symbol="Color24" />
-                </ui:CardExpander.Icon>
-                <ui:CardExpander.Header>
-                  <DockPanel>
-                    <ui:Button DockPanel.Dock="Right"
-                               Content="{Binding L[control.shm_push], Mode=OneWay}"
-                               Appearance="Primary"
-                               Click="OnPushRgbFrameClicked"
-                               HorizontalAlignment="Right"
-                               Margin="0,0,12,0" />
-                    <StackPanel>
-                      <TextBlock Text="{Binding L[control.shm_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
-                      <TextBlock Text="{Binding L[control.shm_subtitle], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </StackPanel>
-                  </DockPanel>
-                </ui:CardExpander.Header>
-                <controls:RgbMatrixControl x:Name="RgbMatrixCanvas" Height="180" />
-              </ui:CardExpander>
+      <!-- Left: Plugin-Declared Dynamic TabControl -->
+      <TabControl x:Name="DeviceTabControl"
+                  Grid.Column="0"
+                  ItemsSource="{Binding SelectedDeviceTabs}"
+                  SelectedItem="{Binding SelectedControlTab, Mode=TwoWay}">
+        <TabControl.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+              <Border Width="7"
+                      Height="7"
+                      CornerRadius="4"
+                      Background="#F59E0B"
+                      VerticalAlignment="Center"
+                      Margin="6,0,0,0"
+                      Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
-          </ScrollViewer>
+          </DataTemplate>
+        </TabControl.ItemTemplate>
 
-          <ui:Card Grid.Column="2" Padding="16" VerticalAlignment="Stretch">
+        <TabControl.ContentTemplate>
+          <DataTemplate>
+            <Grid Margin="0,12,0,0">
+              <!-- Panel A: Controls / Lighting Tab -->
+              <ScrollViewer VerticalScrollBarVisibility="Auto"
+                            PanningMode="VerticalOnly"
+                            Padding="0,0,8,0"
+                            Visibility="{Binding IsControlsOrLighting, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                  <!-- Unsaved changes indicator banner -->
+                  <Border CornerRadius="6"
+                          Padding="12,8"
+                          Margin="0,0,0,10"
+                          Background="#26F59E0B"
+                          BorderBrush="#CCF59E0B"
+                          BorderThickness="1"
+                          Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <ui:SymbolIcon Symbol="Edit24" Foreground="#F59E0B" Margin="0,0,8,0" />
+                      <TextBlock Text="{Binding UnsavedBannerText}"
+                                 FontSize="12"
+                                 FontWeight="SemiBold"
+                                 TextWrapping="Wrap"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </StackPanel>
+                  </Border>
+
+                  <ItemsControl ItemsSource="{Binding Controls}" Margin="0,0,0,12">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <ui:CardControl Margin="0,0,0,8">
+                          <ui:CardControl.Header>
+                            <StackPanel Margin="0,0,12,0">
+                              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Label}"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <Border CornerRadius="4"
+                                        Padding="6,1"
+                                        Margin="8,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Background="#38F59E0B"
+                                        BorderBrush="#D97706"
+                                        BorderThickness="1"
+                                        Visibility="{Binding IsDirty, Converter={StaticResource BoolToVis}}">
+                                  <TextBlock Text="{Binding DataContext.L[control.unsaved_badge], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                             FontSize="10"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                </Border>
+                              </StackPanel>
+                              <TextBlock Text="{Binding ControlId}"
+                                         FontSize="11"
+                                         Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                            </StackPanel>
+                          </ui:CardControl.Header>
+
+                          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <ui:ToggleSwitch IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                             OnContent="{Binding DataContext.L[control.toggle_on], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                             OffContent="{Binding DataContext.L[control.toggle_off], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                             Margin="0,0,10,0"
+                                             Visibility="{Binding IsToggle, Converter={StaticResource BoolToVis}}" />
+
+                            <StackPanel Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,12,0"
+                                        Visibility="{Binding IsSlider, Converter={StaticResource BoolToVis}}">
+                              <Slider Width="165"
+                                      Minimum="{Binding MinValue}"
+                                      Maximum="{Binding MaxValue}"
+                                      TickFrequency="{Binding Step}"
+                                      IsSnapToTickEnabled="True"
+                                      SmallChange="{Binding Step}"
+                                      LargeChange="{Binding LargeStep}"
+                                      Value="{Binding NumericValue, Mode=TwoWay}"
+                                      VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding FormattedNumericValue}"
+                                         MinWidth="72"
+                                         Margin="10,0,0,0"
+                                         FontFamily="Consolas"
+                                         FontWeight="SemiBold"
+                                         TextAlignment="Right"
+                                         VerticalAlignment="Center"
+                                         Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            </StackPanel>
+
+                            <ComboBox Width="160"
+                                      ItemsSource="{Binding Options}"
+                                      SelectedItem="{Binding StringValue, Mode=TwoWay}"
+                                      Margin="0,0,10,0"
+                                      Visibility="{Binding IsSelect, Converter={StaticResource BoolToVis}}" />
+
+                            <ui:Button Content="{Binding DataContext.L[control.btn_apply], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                       Appearance="{Binding ApplyButtonAppearance}"
+                                       Command="{Binding ApplyCommand}" />
+                          </StackPanel>
+                        </ui:CardControl>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+
+                  <TextBlock Text="{Binding Host.L[control.controls_empty], Mode=OneWay}"
+                             FontSize="12"
+                             Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                             Margin="4,6,0,12"
+                             Visibility="{Binding HasNoControls, Converter={StaticResource BoolToVis}}" />
+
+                  <ui:CardExpander IsExpanded="True"
+                                   Margin="0,0,0,8"
+                                   Visibility="{Binding ShowRgbMatrix, Converter={StaticResource BoolToVis}}">
+                    <ui:CardExpander.Icon>
+                      <ui:SymbolIcon Symbol="Color24" />
+                    </ui:CardExpander.Icon>
+                    <ui:CardExpander.Header>
+                      <DockPanel>
+                        <ui:Button DockPanel.Dock="Right"
+                                   Content="{Binding Host.L[control.shm_push], Mode=OneWay}"
+                                   Appearance="Primary"
+                                   Click="OnPushRgbFrameClicked"
+                                   HorizontalAlignment="Right"
+                                   Margin="0,0,12,0" />
+                        <StackPanel>
+                          <TextBlock Text="{Binding Host.L[control.shm_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+                          <TextBlock Text="{Binding Host.L[control.shm_subtitle], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                      </DockPanel>
+                    </ui:CardExpander.Header>
+                    <controls:RgbMatrixControl Height="180" />
+                  </ui:CardExpander>
+                </StackPanel>
+              </ScrollViewer>
+
+              <!-- Panel B: Plugin Account & Extension Entry Tab -->
+              <ScrollViewer VerticalScrollBarVisibility="Auto"
+                            PanningMode="VerticalOnly"
+                            Padding="0,0,8,0"
+                            Visibility="{Binding IsAccountKind, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                  <ui:Card Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                      <TextBlock Text="{Binding Host.L[control.account_header], Mode=OneWay}"
+                                 FontSize="15"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                      <TextBlock Text="{Binding Host.L[control.account_subtitle], Mode=OneWay}"
+                                 FontSize="12"
+                                 TextWrapping="Wrap"
+                                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                 Margin="0,4,0,12" />
+                      <WrapPanel>
+                        <Border CornerRadius="6" Padding="10,6" Margin="0,0,8,6" Background="{DynamicResource ControlFillColorTertiaryBrush}">
+                          <TextBlock Text="{Binding Host.SelectedDevice.PluginProfileSummary, FallbackValue=-}"
+                                     FontSize="12"
+                                     FontFamily="Consolas"
+                                     Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                        <Border CornerRadius="6" Padding="10,6" Margin="0,0,8,6" Background="{DynamicResource ControlFillColorTertiaryBrush}">
+                          <TextBlock Text="{Binding Host.SelectedDevice.SerialOrUidSummary, FallbackValue=-}"
+                                     FontSize="12"
+                                     FontFamily="Consolas"
+                                     Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                        <Border CornerRadius="6" Padding="10,6" Margin="0,0,8,6" Background="{DynamicResource ControlFillColorTertiaryBrush}">
+                          <TextBlock Text="{Binding Host.SelectedDevice.ChannelsSummary, FallbackValue=-}"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                      </WrapPanel>
+                    </StackPanel>
+                  </ui:Card>
+
+                  <ItemsControl ItemsSource="{Binding PluginWindows}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <ui:CardControl Icon="{ui:SymbolIcon PersonAccounts24}" Margin="0,0,0,10">
+                          <ui:CardControl.Header>
+                            <StackPanel Margin="0,0,16,0">
+                              <TextBlock Text="{Binding Title}"
+                                         FontSize="14"
+                                         FontWeight="SemiBold"
+                                         Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                              <TextBlock Text="{Binding Description}"
+                                         FontSize="12"
+                                         TextWrapping="Wrap"
+                                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                         Margin="0,3,0,0" />
+                            </StackPanel>
+                          </ui:CardControl.Header>
+                          <ui:Button Content="{Binding DataContext.L[control.account_open_btn], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                     Icon="{ui:SymbolIcon Open24}"
+                                     Appearance="Primary"
+                                     Command="{Binding OpenCommand}" />
+                        </ui:CardControl>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
+
+              <!-- Panel C: Keymap & Macro Editor Tab -->
+              <Grid Visibility="{Binding IsKeymapKind, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <ui:InfoBar Grid.Row="0"
+                            Title="{Binding Host.L[keymap.wired_warn_title], Mode=OneWay}"
+                            Message="{Binding Host.L[keymap.wired_warn_msg], Mode=OneWay}"
+                            Severity="Warning"
+                            IsClosable="False"
+                            IsOpen="{Binding Host.IsLangtuWireless24g, Mode=OneWay}"
+                            Visibility="{Binding Host.IsLangtuWireless24g, Converter={StaticResource BoolToVis}}"
+                            Margin="0,0,0,10" />
+
+                <DockPanel Grid.Row="1" Margin="0,0,0,12">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ui:Button Content="{Binding Host.L[keymap.btn_add], Mode=OneWay}"
+                               Appearance="Secondary"
+                               Command="{Binding Host.AddKeymapBindingCommand}"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="{Binding Host.L[keymap.btn_preset], Mode=OneWay}"
+                               Appearance="Secondary"
+                               Command="{Binding Host.ResetKeymapPresetCommand}"
+                               Margin="0,0,8,0" />
+                    <ui:Button Content="{Binding Host.L[keymap.btn_apply], Mode=OneWay}"
+                               Icon="{ui:SymbolIcon Flash24}"
+                               Appearance="Primary"
+                               Command="{Binding Host.ApplyKeymapCommand}" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding Host.KeymapHintText}"
+                             VerticalAlignment="Center"
+                             FontSize="13"
+                             TextWrapping="Wrap"
+                             Margin="0,0,12,0"
+                             Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </DockPanel>
+
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="0,0,8,0">
+                  <ItemsControl ItemsSource="{Binding Host.KeymapBindings}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <ui:Card Padding="12" Margin="0,0,0,8">
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="150" />
+                              <ColumnDefinition Width="118" />
+                              <ColumnDefinition Width="*" />
+                              <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                              <TextBlock Text="{Binding DataContext.L[keymap.col_key], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                              <ComboBox ItemsSource="{Binding AvailableKeyIds}"
+                                        IsEditable="True"
+                                        Text="{Binding KeyId, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                              <TextBlock Text="{Binding DataContext.L[keymap.col_action], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                              <ComboBox ItemsSource="{Binding AvailableActionTypes}"
+                                        SelectedItem="{Binding ActionType, Mode=TwoWay}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Margin="0,0,10,0">
+                              <TextBlock Text="{Binding DataContext.L[keymap.col_value], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
+                              <ui:TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                          PlaceholderText="left_click / volume_up / Ctrl+C / F2"
+                                          Visibility="{Binding IsNotMacro, Converter={StaticResource BoolToVis}}" />
+
+                              <DockPanel Visibility="{Binding IsMacro, Converter={StaticResource BoolToVis}}">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                  <TextBlock Text="{Binding DataContext.L[keymap.col_repeat], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                             VerticalAlignment="Center"
+                                             FontSize="11"
+                                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                             Margin="0,0,6,0" />
+                                  <ui:TextBox Width="48" Text="{Binding RepeatTimes, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
+                                <ui:TextBox Text="{Binding MacroStepsText, UpdateSourceTrigger=PropertyChanged}"
+                                            PlaceholderText="A:20, B:30, Enter:20" />
+                              </DockPanel>
+                            </StackPanel>
+
+                            <ui:Button Grid.Column="3"
+                                       VerticalAlignment="Bottom"
+                                       Content="{Binding DataContext.L[keymap.btn_remove], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                                       Appearance="Danger"
+                                       Icon="{ui:SymbolIcon Delete24}"
+                                       Command="{Binding RemoveCommand}" />
+                          </Grid>
+                        </ui:Card>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Grid>
+
+              <!-- Panel D: Raw SQLite Config & Protocol Debugger Tab (Developer Mode only) -->
+              <Grid Visibility="{Binding IsDebugKind, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1*" />
+                  <ColumnDefinition Width="14" />
+                  <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Card: Raw SQLite Config & Endpoints -->
+                <ui:Card Grid.Column="0" Padding="16">
+                  <Grid>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="*" />
+                      <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <ui:Button Content="{Binding Host.L[debug.btn_reload_cfg], Mode=OneWay}"
+                                   Appearance="Secondary"
+                                   Command="{Binding Host.ReloadRawConfigCommand}"
+                                   Margin="0,0,8,0" />
+                        <ui:Button Content="{Binding Host.L[debug.btn_save_cfg], Mode=OneWay}"
+                                   Appearance="{Binding Host.SaveRawConfigButtonAppearance}"
+                                   Command="{Binding Host.SaveRawConfigCommand}" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding Host.L[debug.config_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <Border Grid.Row="1"
+                            CornerRadius="5"
+                            Padding="10,6"
+                            Margin="0,0,0,8"
+                            Background="#38F59E0B"
+                            BorderBrush="#D97706"
+                            BorderThickness="1"
+                            Visibility="{Binding Host.IsRawConfigDirty, Converter={StaticResource BoolToVis}}">
+                      <TextBlock Text="{Binding Host.L[control.raw_dirty_badge], Mode=OneWay}"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </Border>
+
+                    <TextBlock Grid.Row="2"
+                               Text="{Binding Host.L[debug.config_hint], Mode=OneWay}"
+                               FontSize="11"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Margin="0,0,0,8" />
+
+                    <ui:TextBox Grid.Row="3"
+                                Text="{Binding Host.RawConfigJson, UpdateSourceTrigger=PropertyChanged}"
+                                AcceptsReturn="True"
+                                TextWrapping="Wrap"
+                                FontFamily="Consolas"
+                                VerticalContentAlignment="Top"
+                                VerticalScrollBarVisibility="Auto"
+                                Margin="0,0,0,10" />
+
+                    <StackPanel Grid.Row="4">
+                      <TextBlock Text="{Binding Host.L[debug.endpoints_title], Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                      <Border CornerRadius="6" Padding="10,8" Background="{DynamicResource ControlFillColorTertiaryBrush}">
+                        <TextBlock Text="{Binding Host.RawEndpointsSummary}" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" />
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                </ui:Card>
+
+                <!-- Right Card: Raw Capability Command Dispatcher -->
+                <ui:Card Grid.Column="2" Padding="16">
+                  <Grid>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="1*" />
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="1*" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                      <ui:Button DockPanel.Dock="Right"
+                                 Content="{Binding Host.L[debug.btn_send], Mode=OneWay}"
+                                 Icon="{ui:SymbolIcon Play24}"
+                                 Appearance="Primary"
+                                 Command="{Binding Host.SendDebugCommand}" />
+                      <TextBlock Text="{Binding Host.L[debug.proto_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                      <TextBlock Text="{Binding Host.L[debug.cap_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                      <ComboBox ItemsSource="{Binding Host.DebugCapabilities}"
+                                IsEditable="True"
+                                Text="{Binding Host.DebugCapability, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+
+                    <Grid Grid.Row="2" Margin="0,0,0,10">
+                      <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                      </Grid.RowDefinitions>
+                      <TextBlock Grid.Row="0" Text="{Binding Host.L[debug.payload_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                      <ui:TextBox Grid.Row="1"
+                                  Text="{Binding Host.DebugPayloadJson, UpdateSourceTrigger=PropertyChanged}"
+                                  AcceptsReturn="True"
+                                  TextWrapping="Wrap"
+                                  FontFamily="Consolas"
+                                  VerticalContentAlignment="Top"
+                                  VerticalScrollBarVisibility="Auto" />
+                    </Grid>
+
+                    <TextBlock Grid.Row="3" Text="{Binding Host.L[debug.response_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                    <ui:TextBox Grid.Row="4"
+                                IsReadOnly="True"
+                                Text="{Binding Host.DebugResponseJson, Mode=OneWay}"
+                                AcceptsReturn="True"
+                                TextWrapping="Wrap"
+                                FontFamily="Consolas"
+                                VerticalContentAlignment="Top"
+                                VerticalScrollBarVisibility="Auto" />
+                  </Grid>
+                </ui:Card>
+              </Grid>
+            </Grid>
+          </DataTemplate>
+        </TabControl.ContentTemplate>
+      </TabControl>
+
+      <!-- Right: Persistent Collapsible Telemetry & Device Details Drawer (Outside TabControl, Collapsed by Default) -->
+      <Grid Grid.Column="1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Mid-left edge ← / → collapse handle button -->
+        <ui:Button x:Name="TelemetryDrawerToggleButton"
+                   Grid.Column="0"
+                   VerticalAlignment="Center"
+                   Width="28"
+                   Height="84"
+                   Padding="0"
+                   Margin="8,0,0,0"
+                   Appearance="Secondary"
+                   Content="{Binding TelemetryDrawerArrowGlyph, Mode=OneWay}"
+                   FontSize="15"
+                   FontWeight="Bold"
+                   Command="{Binding ToggleTelemetryDrawerCommand}"
+                   ToolTip="{Binding TelemetryDrawerToggleTooltip, Mode=OneWay}" />
+
+        <!-- Animated Drawer Container -->
+        <Border x:Name="TelemetryDrawerHost"
+                Grid.Column="1"
+                Width="0"
+                Visibility="Collapsed"
+                ClipToBounds="True">
+          <ui:Card Width="352"
+                   Padding="14"
+                   Margin="6,0,0,0"
+                   VerticalAlignment="Stretch">
             <Grid>
               <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
               </Grid.RowDefinitions>
-              <TextBlock Grid.Row="0"
-                         Text="{Binding L[control.telemetry_header], Mode=OneWay}"
-                         FontSize="15"
+
+              <!-- Drawer Header -->
+              <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                <Border DockPanel.Dock="Right"
+                        CornerRadius="10"
+                        Padding="8,2"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource ControlFillColorTertiaryBrush}">
+                  <TextBlock Text="{Binding SelectedDeviceMetricsCountText, Mode=OneWay}"
+                             FontSize="11"
+                             Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </Border>
+                <TextBlock Text="{Binding L[control.drawer_title], Mode=OneWay}"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+              </DockPanel>
+
+              <!-- Compact Device Details Summary -->
+              <Border Grid.Row="1"
+                      CornerRadius="8"
+                      Padding="10,8"
+                      Margin="0,0,0,10"
+                      Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                      BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                      BorderThickness="1">
+                <StackPanel>
+                  <DockPanel Margin="0,0,0,4">
+                    <TextBlock DockPanel.Dock="Right"
+                               Text="{Binding SelectedDevice.StatusText, FallbackValue=-}"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock Text="{Binding SelectedDevice.DisplayName, FallbackValue=-}"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                  </DockPanel>
+                  <TextBlock Text="{Binding SelectedDevice.PluginProfileSummary, FallbackValue=-}"
+                             FontSize="11"
+                             FontFamily="Consolas"
+                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                             Margin="0,0,0,4" />
+                  <Grid Margin="0,2,0,0">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                      <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding L[control.drawer_transport], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,8,2" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding SelectedDevice.ChannelsSummary, FallbackValue=-}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,2" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{Binding L[control.drawer_serial], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,8,2" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedDevice.SerialOrUidSummary, FallbackValue=-}" FontSize="11" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,2" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="{Binding L[control.drawer_battery], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,8,0" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedDevice.BatterySummary, FallbackValue=-}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- Metrics Subheader -->
+              <TextBlock Grid.Row="2"
+                         Text="{Binding L[control.drawer_metrics], Mode=OneWay}"
+                         FontSize="12"
                          FontWeight="SemiBold"
-                         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                         Margin="0,0,0,12" />
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly" Padding="0,0,6,0">
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                         Margin="2,0,0,6" />
+
+              <!-- Live Telemetry List (In-place ObservableObject updates, preserves scroll position) -->
+              <ScrollViewer x:Name="TelemetryScrollViewer"
+                            Grid.Row="3"
+                            VerticalScrollBarVisibility="Auto"
+                            PanningMode="VerticalOnly"
+                            Padding="0,0,6,0">
                 <ItemsControl ItemsSource="{Binding SelectedDeviceMetrics}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                               BorderThickness="0,0,0,1"
-                              Padding="4,8">
+                              Padding="4,7">
                         <DockPanel>
                           <StackPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
                             <TextBlock Text="{Binding ValueWithUnit}"
@@ -204,10 +690,12 @@
                           </StackPanel>
                           <StackPanel Margin="0,0,10,0">
                             <TextBlock Text="{Binding DisplayName}"
-                                       FontSize="13"
+                                       FontSize="12"
+                                       TextTrimming="CharacterEllipsis"
                                        Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                             <TextBlock Text="{Binding Key}"
-                                       FontSize="11"
+                                       FontSize="10"
+                                       FontFamily="Consolas"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                           </StackPanel>
                         </DockPanel>
@@ -218,231 +706,8 @@
               </ScrollViewer>
             </Grid>
           </ui:Card>
-        </Grid>
-      </TabItem>
-
-      <!-- Tab 2: Keymap & Macro Editor (INPHIC 18-slot + LANGTU-L1 USB Macros) -->
-      <TabItem Header="{Binding L[control.tab_keymap], Mode=OneWay}">
-        <Grid Margin="0,12,0,0">
-          <ui:InfoBar Title="{Binding L[keymap.unsupported_title], Mode=OneWay}"
-                      Message="{Binding L[keymap.unsupported_msg], Mode=OneWay}"
-                      Severity="Informational"
-                      IsClosable="False"
-                      IsOpen="{Binding HasNoKeymapSupport, Mode=OneWay}"
-                      Visibility="{Binding HasNoKeymapSupport, Converter={StaticResource BoolToVis}}"
-                      VerticalAlignment="Top" />
-
-          <Grid Visibility="{Binding SupportsKeymap, Converter={StaticResource BoolToVis}}">
-            <Grid.RowDefinitions>
-              <RowDefinition Height="Auto" />
-              <RowDefinition Height="Auto" />
-              <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
-            <ui:InfoBar Grid.Row="0"
-                        Title="{Binding L[keymap.wired_warn_title], Mode=OneWay}"
-                        Message="{Binding L[keymap.wired_warn_msg], Mode=OneWay}"
-                        Severity="Warning"
-                        IsClosable="False"
-                        IsOpen="{Binding IsLangtuWireless24g, Mode=OneWay}"
-                        Visibility="{Binding IsLangtuWireless24g, Converter={StaticResource BoolToVis}}"
-                        Margin="0,0,0,10" />
-
-            <DockPanel Grid.Row="1" Margin="0,0,0,12">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                <ui:Button Content="{Binding L[keymap.btn_add], Mode=OneWay}"
-                           Appearance="Secondary"
-                           Command="{Binding AddKeymapBindingCommand}"
-                           Margin="0,0,8,0" />
-                <ui:Button Content="{Binding L[keymap.btn_preset], Mode=OneWay}"
-                           Appearance="Secondary"
-                           Command="{Binding ResetKeymapPresetCommand}"
-                           Margin="0,0,8,0" />
-                <ui:Button Content="{Binding L[keymap.btn_apply], Mode=OneWay}"
-                           Icon="{ui:SymbolIcon Flash24}"
-                           Appearance="Primary"
-                           Command="{Binding ApplyKeymapCommand}" />
-              </StackPanel>
-              <TextBlock Text="{Binding KeymapHintText}"
-                         VerticalAlignment="Center"
-                         FontSize="13"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-            </DockPanel>
-
-            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-              <ItemsControl ItemsSource="{Binding KeymapBindings}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <ui:Card Padding="12" Margin="0,0,0,8">
-                      <Grid>
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="165" />
-                          <ColumnDefinition Width="135" />
-                          <ColumnDefinition Width="*" />
-                          <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                          <TextBlock Text="{Binding DataContext.L[keymap.col_key], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                          <ComboBox ItemsSource="{Binding AvailableKeyIds}"
-                                    IsEditable="True"
-                                    Text="{Binding KeyId, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                          <TextBlock Text="{Binding DataContext.L[keymap.col_action], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                          <ComboBox ItemsSource="{Binding AvailableActionTypes}"
-                                    SelectedItem="{Binding ActionType, Mode=TwoWay}" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                          <TextBlock Text="{Binding DataContext.L[keymap.col_value], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,0,0,4" />
-                          <ui:TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
-                                      PlaceholderText="left_click / volume_up / Ctrl+C / F2"
-                                      Visibility="{Binding IsNotMacro, Converter={StaticResource BoolToVis}}" />
-
-                          <DockPanel Visibility="{Binding IsMacro, Converter={StaticResource BoolToVis}}">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
-                              <TextBlock Text="{Binding DataContext.L[keymap.col_repeat], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                         VerticalAlignment="Center"
-                                         FontSize="11"
-                                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                         Margin="0,0,6,0" />
-                              <ui:TextBox Width="60" Text="{Binding RepeatTimes, UpdateSourceTrigger=PropertyChanged}" />
-                            </StackPanel>
-                            <ui:TextBox Text="{Binding MacroStepsText, UpdateSourceTrigger=PropertyChanged}"
-                                        PlaceholderText="A:20, B:30, Enter:20" />
-                          </DockPanel>
-                        </StackPanel>
-
-                        <ui:Button Grid.Column="3"
-                                   VerticalAlignment="Bottom"
-                                   Content="{Binding DataContext.L[keymap.btn_remove], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                   Appearance="Danger"
-                                   Icon="{ui:SymbolIcon Delete24}"
-                                   Command="{Binding RemoveCommand}" />
-                      </Grid>
-                    </ui:Card>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </Grid>
-        </Grid>
-      </TabItem>
-
-      <!-- Tab 3: Raw SQLite Config & Protocol Debugger -->
-      <TabItem Header="{Binding L[control.tab_debug], Mode=OneWay}">
-        <Grid Margin="0,12,0,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="1*" />
-            <ColumnDefinition Width="14" />
-            <ColumnDefinition Width="1*" />
-          </Grid.ColumnDefinitions>
-
-          <!-- Left Card: Raw SQLite Config & Endpoints -->
-          <ui:Card Grid.Column="0" Padding="16">
-            <Grid>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-              </Grid.RowDefinitions>
-
-              <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                  <ui:Button Content="{Binding L[debug.btn_reload_cfg], Mode=OneWay}"
-                             Appearance="Secondary"
-                             Command="{Binding ReloadRawConfigCommand}"
-                             Margin="0,0,8,0" />
-                  <ui:Button Content="{Binding L[debug.btn_save_cfg], Mode=OneWay}"
-                             Appearance="Primary"
-                             Command="{Binding SaveRawConfigCommand}" />
-                </StackPanel>
-                <TextBlock Text="{Binding L[debug.config_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-              </DockPanel>
-
-              <TextBlock Grid.Row="1"
-                         Text="{Binding L[debug.config_hint], Mode=OneWay}"
-                         FontSize="11"
-                         TextWrapping="Wrap"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                         Margin="0,0,0,8" />
-
-              <ui:TextBox Grid.Row="2"
-                          Text="{Binding RawConfigJson, UpdateSourceTrigger=PropertyChanged}"
-                          AcceptsReturn="True"
-                          TextWrapping="Wrap"
-                          FontFamily="Consolas"
-                          VerticalContentAlignment="Top"
-                          VerticalScrollBarVisibility="Auto"
-                          Margin="0,0,0,10" />
-
-              <StackPanel Grid.Row="3">
-                <TextBlock Text="{Binding L[debug.endpoints_title], Mode=OneWay}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                <Border CornerRadius="6" Padding="10,8" Background="{DynamicResource ControlFillColorTertiaryBrush}">
-                  <TextBlock Text="{Binding RawEndpointsSummary}" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" />
-                </Border>
-              </StackPanel>
-            </Grid>
-          </ui:Card>
-
-          <!-- Right Card: Raw Capability Command Dispatcher -->
-          <ui:Card Grid.Column="2" Padding="16">
-            <Grid>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="1*" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="1*" />
-              </Grid.RowDefinitions>
-
-              <DockPanel Grid.Row="0" Margin="0,0,0,10">
-                <ui:Button DockPanel.Dock="Right"
-                           Content="{Binding L[debug.btn_send], Mode=OneWay}"
-                           Icon="{ui:SymbolIcon Play24}"
-                           Appearance="Primary"
-                           Command="{Binding SendDebugCommand}" />
-                <TextBlock Text="{Binding L[debug.proto_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-              </DockPanel>
-
-              <StackPanel Grid.Row="1" Margin="0,0,0,8">
-                <TextBlock Text="{Binding L[debug.cap_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                <ComboBox ItemsSource="{Binding DebugCapabilities}"
-                          IsEditable="True"
-                          Text="{Binding DebugCapability, UpdateSourceTrigger=PropertyChanged}" />
-              </StackPanel>
-
-              <Grid Grid.Row="2" Margin="0,0,0,10">
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="Auto" />
-                  <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Text="{Binding L[debug.payload_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                <ui:TextBox Grid.Row="1"
-                            Text="{Binding DebugPayloadJson, UpdateSourceTrigger=PropertyChanged}"
-                            AcceptsReturn="True"
-                            TextWrapping="Wrap"
-                            FontFamily="Consolas"
-                            VerticalContentAlignment="Top"
-                            VerticalScrollBarVisibility="Auto" />
-              </Grid>
-
-              <TextBlock Grid.Row="3" Text="{Binding L[debug.response_label], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-              <ui:TextBox Grid.Row="4"
-                          IsReadOnly="True"
-                          Text="{Binding DebugResponseJson, Mode=OneWay}"
-                          AcceptsReturn="True"
-                          TextWrapping="Wrap"
-                          FontFamily="Consolas"
-                          VerticalContentAlignment="Top"
-                          VerticalScrollBarVisibility="Auto" />
-            </Grid>
-          </ui:Card>
-        </Grid>
-      </TabItem>
-    </TabControl>
+        </Border>
+      </Grid>
+    </Grid>
   </Grid>
 </Page>

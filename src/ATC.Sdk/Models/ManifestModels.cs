@@ -93,6 +93,33 @@ public sealed class PluginDependencies
     public int? OsMinBuild { get; set; }
 }
 
+public sealed class ControlTabDeclaration
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("kind")]
+    public string Kind { get; set; } = "controls";
+
+    [JsonPropertyName("control_ids")]
+    public List<string> ControlIds { get; set; } = [];
+
+    [JsonPropertyName("include_unassigned_controls")]
+    public bool IncludeUnassignedControls { get; set; }
+
+    [JsonPropertyName("include_rgb_matrix")]
+    public bool IncludeRgbMatrix { get; set; }
+
+    [JsonPropertyName("window_ids")]
+    public List<string> WindowIds { get; set; } = [];
+
+    [JsonPropertyName("developer_only")]
+    public bool DeveloperOnly { get; set; }
+}
+
 public sealed class PluginWindowDeclaration
 {
     [JsonPropertyName("id")]
@@ -188,6 +215,9 @@ public sealed class DeviceProfile
     [JsonPropertyName("capabilities")]
     public List<CapabilityDeclaration> Capabilities { get; set; } = [];
 
+    [JsonPropertyName("control_tabs")]
+    public List<ControlTabDeclaration> ControlTabs { get; set; } = [];
+
     [JsonPropertyName("defaults")]
     public Dictionary<string, JsonElement> Defaults { get; set; } = new();
 
@@ -269,6 +299,9 @@ public sealed class PluginManifest
     [JsonPropertyName("capabilities")]
     public List<CapabilityDeclaration> Capabilities { get; set; } = [];
 
+    [JsonPropertyName("control_tabs")]
+    public List<ControlTabDeclaration> ControlTabs { get; set; } = [];
+
     [JsonPropertyName("ui_windows")]
     public List<PluginWindowDeclaration> UiWindows { get; set; } = [];
 
@@ -332,6 +365,12 @@ public sealed class PluginManifest
     {
         var prof = GetDeviceProfile(profileId);
         return prof is not null && prof.Capabilities.Count > 0 ? prof.Capabilities : Capabilities;
+    }
+
+    public List<ControlTabDeclaration> GetEffectiveControlTabs(string? profileId = null)
+    {
+        var prof = GetDeviceProfile(profileId);
+        return prof is not null && prof.ControlTabs.Count > 0 ? prof.ControlTabs : ControlTabs;
     }
 
     public PluginShmConfig GetEffectiveShm(string? profileId = null)

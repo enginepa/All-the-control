@@ -149,6 +149,18 @@
 
       <!-- Advanced / Developer Diagnostics -->
       <TextBlock Text="{Binding L[settings.dev_section], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ui:CardControl Icon="{ui:SymbolIcon Code24}" Margin="0,0,0,8">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[settings.dev_mode_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[settings.dev_mode_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:ToggleSwitch IsChecked="{Binding IsDeveloperMode, Mode=TwoWay}"
+                         OnContent="{Binding L[settings.dev_mode_on], Mode=OneWay}"
+                         OffContent="{Binding L[settings.dev_mode_off], Mode=OneWay}" />
+      </ui:CardControl>
+
       <ui:CardControl Icon="{ui:SymbolIcon DeveloperBoard24}" Margin="0,0,0,12">
         <ui:CardControl.Header>
           <StackPanel>

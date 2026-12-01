@@ -122,6 +122,9 @@ public sealed class PluginCatalog
 
                         double? minV = meta.TryGetProperty("min_value", out var minEl) && minEl.TryGetDouble(out var mn) ? mn : null;
                         double? maxV = meta.TryGetProperty("max_value", out var maxEl) && maxEl.TryGetDouble(out var mx) ? mx : null;
+                        double stepV = meta.TryGetProperty("step", out var stepEl) && stepEl.TryGetDouble(out var st) && st > 0
+                            ? st
+                            : (vtype == "int" ? 1.0 : 0.1);
 
                         list.Add(new ControlDescriptor
                         {
@@ -133,7 +136,7 @@ public sealed class PluginCatalog
                             Options = options,
                             MinValue = minV,
                             MaxValue = maxV,
-                            Step = vtype == "int" ? 1.0 : 0.1,
+                            Step = stepV,
                         });
                     }
                 }

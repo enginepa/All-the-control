@@ -65,7 +65,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _supportsKeymap;
     private bool _isLangtuKeyboard;
     private bool _isLangtuWireless24g;
+    private bool _isDeveloperMode;
+    private bool _isTelemetryDrawerExpanded;
+    private ControlTabViewModel? _selectedControlTab;
     private string _rawConfigJson = "{}";
+    private string _committedRawConfigJson = "{}";
+    private bool _isRawConfigDirty;
+    private bool _isLoadingRawConfig;
     private string _rawEndpointsSummary = string.Empty;
     private string _debugCapability = "stateful_switch";
     private string _debugPayloadJson = "{\n  \n}";
@@ -73,6 +79,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _trayStatusSummary = string.Empty;
     private string _trayWarningMessage = string.Empty;
     private string _selectedDeviceCapabilitySignature = string.Empty;
+    private string? _lastBuiltDeviceId;
     private const string AllGroupId = "__all__";
     private DeviceGroupTabViewModel? _selectedDeviceGroup;
     private Dictionary<string, string> _deviceGroupAssignments = new(StringComparer.OrdinalIgnoreCase);
@@ -100,6 +107,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ControlItemViewModel> SelectedDeviceControls { get; } = [];
     public ObservableCollection<MetricRowViewModel> SelectedDeviceMetrics { get; } = [];
     public ObservableCollection<PluginWindowItemViewModel> SelectedDevicePluginWindows { get; } = [];
+    public ObservableCollection<PluginWindowItemViewModel> HeaderPluginWindows { get; } = [];
+    public ObservableCollection<ControlTabViewModel> SelectedDeviceTabs { get; } = [];
     public ObservableCollection<KeymapBindingViewModel> KeymapBindings { get; } = [];
     public ObservableCollection<string> DebugCapabilities { get; } = ["stateful_switch", "rgb_matrix", "keymap", "telemetry"];
 
@@ -125,6 +134,49 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool HasSelectedDevice => SelectedDevice is not null;
     public bool HasNoSelectedDevice => SelectedDevice is null;
     public bool HasSelectedDevicePluginWindows => SelectedDevicePluginWindows.Count > 0;
+    public bool HasHeaderPluginWindows => HeaderPluginWindows.Count > 0;
+    public int DirtyControlsCount => SelectedDeviceControls.Count(c => c.IsDirty);
+    public bool HasDirtyControls => DirtyControlsCount > 0;
+    public string SelectedDeviceMetricsCountText => L.CurrentLocale == "en_US"
+        ? $"{SelectedDeviceMetrics.Count} metrics"
+        : $"{SelectedDeviceMetrics.Count} 项指标";
+    public bool IsDeveloperMode
+    {
+        get => _isDeveloperMode;
+        set
+        {
+            if (SetField(ref _isDeveloperMode, value))
+            {
+                _engine.Database.SetSetting("developer_mode", value ? "true" : "false");
+                OnPropertyChanged(nameof(DeveloperModeButtonAppearance));
+                RebuildSelectedDeviceTabs(preserveActiveTab: true);
+            }
+        }
+    }
+    public ControlAppearance DeveloperModeButtonAppearance => IsDeveloperMode ? ControlAppearance.Primary : ControlAppearance.Secondary;
+
+    public bool IsTelemetryDrawerExpanded
+    {
+        get => _isTelemetryDrawerExpanded;
+        set
+        {
+            if (SetField(ref _isTelemetryDrawerExpanded, value))
+            {
+                OnPropertyChanged(nameof(TelemetryDrawerArrowGlyph));
+                OnPropertyChanged(nameof(TelemetryDrawerToggleTooltip));
+            }
+        }
+    }
+    public string TelemetryDrawerArrowGlyph => IsTelemetryDrawerExpanded ? "→" : "←";
+    public string TelemetryDrawerToggleTooltip => IsTelemetryDrawerExpanded
+        ? L["control.drawer_collapse_tip"]
+        : L["control.drawer_expand_tip"];
+
+    public ControlTabViewModel? SelectedControlTab
+    {
+        get => _selectedControlTab;
+        set => SetField(ref _selectedControlTab, value);
+    }
     public bool HasIgnoredEndpoints => IgnoredEndpoints.Count > 0;
     public bool HasNoIgnoredEndpoints => IgnoredEndpoints.Count == 0;
 
@@ -227,7 +279,32 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public string KeymapHintText => IsLangtuKeyboard ? L["keymap.hint_langtu"] : L["keymap.hint_inphic"];
 
-    public string RawConfigJson { get => _rawConfigJson; set => SetField(ref _rawConfigJson, value); }
+    public string RawConfigJson
+    {
+        get => _rawConfigJson;
+        set
+        {
+            if (SetField(ref _rawConfigJson, value) && !_isLoadingRawConfig)
+            {
+                IsRawConfigDirty = !string.Equals(_rawConfigJson, _committedRawConfigJson, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    public bool IsRawConfigDirty
+    {
+        get => _isRawConfigDirty;
+        private set
+        {
+            if (SetField(ref _isRawConfigDirty, value))
+            {
+                OnPropertyChanged(nameof(SaveRawConfigButtonAppearance));
+                NotifyTabsDirtyState();
+            }
+        }
+    }
+
+    public ControlAppearance SaveRawConfigButtonAppearance => IsRawConfigDirty ? ControlAppearance.Primary : ControlAppearance.Secondary;
     public string RawEndpointsSummary { get => _rawEndpointsSummary; private set => SetField(ref _rawEndpointsSummary, value); }
     public string DebugCapability { get => _debugCapability; set => SetField(ref _debugCapability, value); }
     public string DebugPayloadJson { get => _debugPayloadJson; set => SetField(ref _debugPayloadJson, value); }
@@ -406,6 +483,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand SetCatalogByPluginCommand { get; }
     public RelayCommand OpenInstancesMonitorCommand { get; }
     public RelayCommand BackToSettingsCommand { get; }
+    public RelayCommand ToggleTelemetryDrawerCommand { get; }
+    public RelayCommand ToggleDeveloperModeCommand { get; }
 
     public event Action<string>? ThemeChangeRequested;
     public event Action<string>? PageNavigationRequested;
@@ -432,6 +511,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _gatewayPortText = _gatewayPort.ToString();
         _allowLoopbackWithoutToken = engine.GatewayOptions.AllowLoopbackWithoutToken;
         _wsToken = engine.GatewayOptions.Token;
+        _isDeveloperMode = string.Equals(engine.Database.GetSetting("developer_mode"), "true", StringComparison.OrdinalIgnoreCase);
 
         void OnAsyncCommandError(Exception ex) => Dispatch(() => StatusMessage = $"操作失败: {ex.Message}");
 
@@ -508,11 +588,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AddKeymapBindingCommand = new RelayCommand(AddKeymapBindingRow);
         ResetKeymapPresetCommand = new RelayCommand(LoadKeymapPresetsForSelected);
         ApplyKeymapCommand = new AsyncRelayCommand(ApplyKeymapAsync, () => SelectedDevice is not null && SupportsKeymap, OnAsyncCommandError);
-        ReloadRawConfigCommand = new RelayCommand(LoadRawConfigForSelected);
+        ReloadRawConfigCommand = new RelayCommand(() => LoadRawConfigForSelected(force: true));
         SaveRawConfigCommand = new RelayCommand(SaveRawConfigForSelected);
         SendDebugCommand = new AsyncRelayCommand(SendDebugCommandAsync, () => SelectedDevice is not null, OnAsyncCommandError);
         SetCatalogByBrandCommand = new RelayCommand(() => CatalogGroupingMode = CatalogGroupingMode.ByBrand);
         SetCatalogByPluginCommand = new RelayCommand(() => CatalogGroupingMode = CatalogGroupingMode.ByPlugin);
+        ToggleTelemetryDrawerCommand = new RelayCommand(() => IsTelemetryDrawerExpanded = !IsTelemetryDrawerExpanded);
+        ToggleDeveloperModeCommand = new RelayCommand(() => IsDeveloperMode = !IsDeveloperMode);
         OpenInstancesMonitorCommand = new RelayCommand(() =>
         {
             if (_engine.Scheduler.ListInstances().Count > 0)
@@ -580,6 +662,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(PluginCountSummary));
             OnPropertyChanged(nameof(KeymapHintText));
             OnPropertyChanged(nameof(InstancesSummaryText));
+            OnPropertyChanged(nameof(TelemetryDrawerToggleTooltip));
+            OnPropertyChanged(nameof(SelectedDeviceMetricsCountText));
             SyncDeviceGroups();
             BuildSupportedCatalog();
             RebuildSelectedDevicePanels();
@@ -666,9 +750,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 else
                 {
                     IsLangtuWireless24g = IsLangtuKeyboard && SelectedDevice.Model.ActiveTransport != TransportKind.Wired;
-                    RebuildSelectedDeviceMetrics();
-                    SyncSelectedDeviceControlsFromTelemetry();
-                    LoadRawConfigForSelected();
+                    UpdateSelectedDeviceMetrics();
+                    SyncSelectedDeviceControlsFromTelemetry(force: false);
+                    LoadRawConfigForSelected(force: false);
                     RefreshSelectedDeviceCommand.RaiseCanExecuteChanged();
                 }
             }
@@ -1196,27 +1280,51 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void RebuildSelectedDevicePanels()
     {
+        bool sameDevice = SelectedDevice is not null &&
+                          string.Equals(_lastBuiltDeviceId, SelectedDevice.LogicalDeviceId, StringComparison.OrdinalIgnoreCase);
+
         SelectedDeviceControls.Clear();
-        SelectedDeviceMetrics.Clear();
         SelectedDevicePluginWindows.Clear();
+        HeaderPluginWindows.Clear();
+        SelectedDeviceTabs.Clear();
         KeymapBindings.Clear();
+        if (!sameDevice)
+        {
+            SelectedDeviceMetrics.Clear();
+        }
 
         RefreshSelectedDeviceCommand.RaiseCanExecuteChanged();
         SendDebugCommand.RaiseCanExecuteChanged();
 
         if (SelectedDevice is null)
         {
+            _lastBuiltDeviceId = null;
             SupportsKeymap = false;
             IsLangtuKeyboard = false;
             IsLangtuWireless24g = false;
-            RawConfigJson = "{}";
+            _isLoadingRawConfig = true;
+            try
+            {
+                _committedRawConfigJson = "{}";
+                RawConfigJson = "{}";
+                IsRawConfigDirty = false;
+            }
+            finally
+            {
+                _isLoadingRawConfig = false;
+            }
             RawEndpointsSummary = string.Empty;
             _selectedDeviceCapabilitySignature = string.Empty;
+            SelectedControlTab = null;
             OnPropertyChanged(nameof(HasSelectedDevicePluginWindows));
+            OnPropertyChanged(nameof(HasHeaderPluginWindows));
+            OnPropertyChanged(nameof(SelectedDeviceMetricsCountText));
+            NotifyDirtyControlsChanged();
             return;
         }
 
         var dev = SelectedDevice.Model;
+        _lastBuiltDeviceId = dev.LogicalDeviceId;
         _engine.Catalog.Plugins.TryGetValue(dev.PluginId, out var plugin);
         _selectedDeviceCapabilitySignature = BuildCapabilitySignature(dev);
 
@@ -1252,21 +1360,257 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             };
             dev.Config.TryGetValue(ctrl.ControlId, out var cfgVal);
             var liveVal = ResolveControlValueFromTelemetry(dev, ctrl.ControlId);
-            SelectedDeviceControls.Add(new ControlItemViewModel(localizedCtrl, liveVal ?? cfgVal, ApplyControlAsync));
+            SelectedDeviceControls.Add(new ControlItemViewModel(
+                localizedCtrl,
+                liveVal ?? cfgVal,
+                ApplyControlAsync,
+                _ => NotifyDirtyControlsChanged()));
         }
 
-        // Keymap / Macro state
+        // Keymap / Macro state (restore saved dev.Config["keymap_bindings"] first, fallback to plugin presets)
         SupportsKeymap = dev.Capabilities.Any(c => c.Type.Equals("keymap", StringComparison.OrdinalIgnoreCase));
         IsLangtuKeyboard = dev.PluginId.Equals("langtu.l1", StringComparison.OrdinalIgnoreCase);
         IsLangtuWireless24g = IsLangtuKeyboard && dev.ActiveTransport != TransportKind.Wired;
         if (SupportsKeymap)
         {
-            LoadKeymapPresetsForSelected();
+            LoadKeymapBindingsForSelected();
         }
 
-        // Raw Config + Endpoints
-        LoadRawConfigForSelected();
-        RebuildSelectedDeviceMetrics();
+        // Build plugin-declared tabs (+ optional Developer Mode debug tab)
+        RebuildSelectedDeviceTabs(preserveActiveTab: sameDevice);
+
+        // Raw Config + Endpoints + In-place Metrics
+        LoadRawConfigForSelected(force: true);
+        UpdateSelectedDeviceMetrics();
+        NotifyDirtyControlsChanged();
+    }
+
+    private void RebuildSelectedDeviceTabs(bool preserveActiveTab)
+    {
+        var prevTabId = preserveActiveTab ? SelectedControlTab?.Id : null;
+        SelectedDeviceTabs.Clear();
+        HeaderPluginWindows.Clear();
+
+        if (SelectedDevice is null)
+        {
+            SelectedControlTab = null;
+            OnPropertyChanged(nameof(HasHeaderPluginWindows));
+            return;
+        }
+
+        var dev = SelectedDevice.Model;
+        _engine.Catalog.Plugins.TryGetValue(dev.PluginId, out var plugin);
+
+        var declared = plugin?.GetEffectiveControlTabs(dev.DeviceProfileId);
+        List<ControlTabDeclaration> tabSpecs = declared is { Count: > 0 }
+            ? declared
+            : BuildFallbackControlTabs(dev, SelectedDevicePluginWindows);
+
+        var controlsById = SelectedDeviceControls.ToDictionary(c => c.ControlId, c => c, StringComparer.OrdinalIgnoreCase);
+        var explicitlyClaimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var spec in tabSpecs)
+        {
+            if (spec.DeveloperOnly && !IsDeveloperMode) continue;
+            foreach (var cid in spec.ControlIds)
+            {
+                explicitlyClaimed.Add(cid);
+            }
+        }
+
+        var assignedControls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hostedWindowIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool hasDebugTab = false;
+
+        foreach (var spec in tabSpecs)
+        {
+            if (spec.DeveloperOnly && !IsDeveloperMode) continue;
+
+            var kind = string.IsNullOrWhiteSpace(spec.Kind) ? "controls" : spec.Kind.Trim().ToLowerInvariant();
+            if (kind == "keymap" && !SupportsKeymap) continue;
+            if (kind == "debug")
+            {
+                if (!IsDeveloperMode) continue;
+                hasDebugTab = true;
+            }
+
+            var tabControls = new List<ControlItemViewModel>();
+            if (kind is "controls" or "lighting")
+            {
+                foreach (var cid in spec.ControlIds)
+                {
+                    if (controlsById.TryGetValue(cid, out var item) && assignedControls.Add(item.ControlId))
+                    {
+                        tabControls.Add(item);
+                    }
+                }
+                if (spec.IncludeUnassignedControls)
+                {
+                    foreach (var item in SelectedDeviceControls)
+                    {
+                        if (!explicitlyClaimed.Contains(item.ControlId) && assignedControls.Add(item.ControlId))
+                        {
+                            tabControls.Add(item);
+                        }
+                    }
+                }
+            }
+
+            var tabWindows = new List<PluginWindowItemViewModel>();
+            if (kind == "account")
+            {
+                IEnumerable<PluginWindowItemViewModel> matched = spec.WindowIds.Count > 0
+                    ? SelectedDevicePluginWindows.Where(w => spec.WindowIds.Contains(w.WindowId, StringComparer.OrdinalIgnoreCase))
+                    : SelectedDevicePluginWindows;
+                foreach (var w in matched)
+                {
+                    tabWindows.Add(w);
+                    hostedWindowIds.Add(w.WindowId);
+                }
+                if (tabWindows.Count == 0 && SelectedDevicePluginWindows.Count == 0)
+                {
+                    // Still allow account tab if declared explicitly with no window assembly loaded, or skip if empty?
+                    // Keeping it only when windows exist or plugin explicitly declared account tab for auth info.
+                }
+            }
+
+            bool showRgb = spec.IncludeRgbMatrix && SelectedDevice.SupportsRgbMatrix;
+            var fallbackTitle = string.IsNullOrWhiteSpace(spec.Title) ? spec.Id : spec.Title;
+            var title = plugin is not null
+                ? L.GetPluginText(plugin, $"tab.{spec.Id}.title", fallbackTitle)
+                : fallbackTitle;
+
+            SelectedDeviceTabs.Add(new ControlTabViewModel(
+                spec.Id,
+                title,
+                kind,
+                this,
+                showRgbMatrix: showRgb,
+                controls: tabControls,
+                pluginWindows: tabWindows));
+        }
+
+        // Ensure no control is ever orphaned if a plugin declared partial control_ids without include_unassigned_controls
+        var unassigned = SelectedDeviceControls.Where(c => !assignedControls.Contains(c.ControlId)).ToList();
+        if (unassigned.Count > 0)
+        {
+            var target = SelectedDeviceTabs.FirstOrDefault(t => t.IsControlsOrLighting);
+            if (target is not null)
+            {
+                foreach (var item in unassigned)
+                {
+                    target.Controls.Add(item);
+                }
+            }
+            else
+            {
+                SelectedDeviceTabs.Insert(0, new ControlTabViewModel(
+                    "basic",
+                    L["control.tab_basic_params"],
+                    "controls",
+                    this,
+                    controls: unassigned));
+            }
+        }
+
+        // Remaining plugin windows not already hosted inside an Account tab remain in the top header
+        foreach (var w in SelectedDevicePluginWindows)
+        {
+            if (!hostedWindowIds.Contains(w.WindowId))
+            {
+                HeaderPluginWindows.Add(w);
+            }
+        }
+        OnPropertyChanged(nameof(HasHeaderPluginWindows));
+
+        // Append Raw Config & Protocol Debugger tab ONLY when Developer Mode is enabled
+        if (IsDeveloperMode && !hasDebugTab)
+        {
+            SelectedDeviceTabs.Add(new ControlTabViewModel(
+                "debug",
+                L["control.tab_debug"],
+                "debug",
+                this));
+        }
+
+        SelectedControlTab = (!string.IsNullOrWhiteSpace(prevTabId)
+            ? SelectedDeviceTabs.FirstOrDefault(t => t.Id.Equals(prevTabId, StringComparison.OrdinalIgnoreCase))
+            : null) ?? SelectedDeviceTabs.FirstOrDefault();
+
+        NotifyTabsDirtyState();
+    }
+
+    private List<ControlTabDeclaration> BuildFallbackControlTabs(
+        LogicalDevice dev,
+        IReadOnlyCollection<PluginWindowItemViewModel> pluginWindows)
+    {
+        var list = new List<ControlTabDeclaration>
+        {
+            new()
+            {
+                Id = "basic",
+                Title = L["control.tab_basic_params"],
+                Kind = "controls",
+                IncludeUnassignedControls = true,
+            },
+        };
+
+        if (dev.Capabilities.Any(c => c.Type.Equals("keymap", StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Add(new ControlTabDeclaration
+            {
+                Id = "keymap",
+                Title = L["control.tab_keymap"],
+                Kind = "keymap",
+            });
+        }
+
+        if (dev.Capabilities.Any(c => c.Type.Equals("rgb_matrix", StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Add(new ControlTabDeclaration
+            {
+                Id = "lighting",
+                Title = L["control.tab_lighting"],
+                Kind = "lighting",
+                IncludeRgbMatrix = true,
+            });
+        }
+
+        if (pluginWindows.Count > 0)
+        {
+            list.Add(new ControlTabDeclaration
+            {
+                Id = "account",
+                Title = L["control.plugin_windows"],
+                Kind = "account",
+                WindowIds = pluginWindows.Select(w => w.WindowId).ToList(),
+            });
+        }
+
+        return list;
+    }
+
+    private void NotifyDirtyControlsChanged()
+    {
+        OnPropertyChanged(nameof(DirtyControlsCount));
+        OnPropertyChanged(nameof(HasDirtyControls));
+        NotifyTabsDirtyState();
+    }
+
+    private void NotifyTabsDirtyState()
+    {
+        foreach (var tab in SelectedDeviceTabs)
+        {
+            tab.NotifyDirtyStateChanged();
+        }
+    }
+
+    private void ForceClearDirtyAndSyncSelected()
+    {
+        if (SelectedDevice is null) return;
+        SyncSelectedDeviceControlsFromTelemetry(force: true);
+        LoadRawConfigForSelected(force: true);
+        UpdateSelectedDeviceMetrics();
+        NotifyDirtyControlsChanged();
     }
 
     private static IEnumerable<ControlDescriptor> GetDisplayableControls(LogicalDevice dev) =>
@@ -1311,7 +1655,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return null;
     }
 
-    private void SyncSelectedDeviceControlsFromTelemetry()
+    private void SyncSelectedDeviceControlsFromTelemetry(bool force = false)
     {
         if (SelectedDevice is null) return;
         var dev = SelectedDevice.Model;
@@ -1320,35 +1664,106 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var liveVal = ResolveControlValueFromTelemetry(dev, ctrl.ControlId);
             if (liveVal is not null)
             {
-                ctrl.SyncFromHardware(liveVal);
+                ctrl.SyncFromHardware(liveVal, force: force);
             }
+            else if (force)
+            {
+                dev.Config.TryGetValue(ctrl.ControlId, out var cfgVal);
+                ctrl.SyncFromHardware(cfgVal ?? ctrl.Descriptor.Value, force: true);
+            }
+        }
+        if (force)
+        {
+            NotifyDirtyControlsChanged();
         }
     }
 
-    private void RebuildSelectedDeviceMetrics()
+    private void UpdateSelectedDeviceMetrics()
     {
-        SelectedDeviceMetrics.Clear();
-        if (SelectedDevice?.Model.LastTelemetry is not { } tel) return;
+        if (SelectedDevice?.Model.LastTelemetry is not { } tel)
+        {
+            if (SelectedDeviceMetrics.Count > 0)
+            {
+                SelectedDeviceMetrics.Clear();
+            }
+            OnPropertyChanged(nameof(SelectedDeviceMetricsCountText));
+            return;
+        }
 
         var dev = SelectedDevice.Model;
         _engine.Catalog.Plugins.TryGetValue(dev.PluginId, out var plugin);
         var descMap = tel.Descriptors.ToDictionary(d => d.Key, d => d, StringComparer.OrdinalIgnoreCase);
+        var ordered = tel.Metrics.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).ToList();
 
-        foreach (var kv in tel.Metrics.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        var incomingKeys = new HashSet<string>(ordered.Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+        for (int i = SelectedDeviceMetrics.Count - 1; i >= 0; i--)
         {
+            if (!incomingKeys.Contains(SelectedDeviceMetrics[i].Key))
+            {
+                SelectedDeviceMetrics.RemoveAt(i);
+            }
+        }
+
+        var existingByKey = new Dictionary<string, MetricRowViewModel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in SelectedDeviceMetrics)
+        {
+            existingByKey[row.Key] = row;
+        }
+
+        for (int targetIndex = 0; targetIndex < ordered.Count; targetIndex++)
+        {
+            var kv = ordered[targetIndex];
             descMap.TryGetValue(kv.Key, out var desc);
             var fallback = string.IsNullOrWhiteSpace(desc?.DisplayName) ? kv.Key : desc.DisplayName;
             var localizedName = L.GetPluginText(plugin, $"metric.{kv.Key}", fallback);
+            var valStr = kv.Value.AsString();
+            var unitStr = kv.Value.Unit ?? desc?.Unit ?? string.Empty;
+            var updatedStr = kv.Value.UpdatedAtUtc.LocalDateTime.ToString("HH:mm:ss");
 
-            SelectedDeviceMetrics.Add(new MetricRowViewModel
+            if (existingByKey.TryGetValue(kv.Key, out var existingRow))
             {
-                Key = kv.Key,
-                DisplayName = localizedName,
-                Value = kv.Value.AsString(),
-                Unit = kv.Value.Unit ?? desc?.Unit ?? string.Empty,
-                UpdatedText = kv.Value.UpdatedAtUtc.LocalDateTime.ToString("HH:mm:ss"),
-            });
+                existingRow.Update(localizedName, valStr, unitStr, updatedStr);
+                int currentIndex = SelectedDeviceMetrics.IndexOf(existingRow);
+                if (currentIndex >= 0 && currentIndex != targetIndex)
+                {
+                    SelectedDeviceMetrics.Move(currentIndex, targetIndex);
+                }
+            }
+            else
+            {
+                var newRow = new MetricRowViewModel
+                {
+                    Key = kv.Key,
+                    DisplayName = localizedName,
+                    Value = valStr,
+                    Unit = unitStr,
+                    UpdatedText = updatedStr,
+                };
+                SelectedDeviceMetrics.Insert(targetIndex, newRow);
+                existingByKey[kv.Key] = newRow;
+            }
         }
+
+        OnPropertyChanged(nameof(SelectedDeviceMetricsCountText));
+    }
+
+    private void LoadKeymapBindingsForSelected()
+    {
+        if (SelectedDevice is null) return;
+        KeymapBindings.Clear();
+        var (keys, actions, _) = KeymapBindingViewModel.GetPresetsForPlugin(SelectedDevice.PluginId);
+        if (SelectedDevice.Model.Config.TryGetValue("keymap_bindings", out var savedRaw) &&
+            KeymapBindingViewModel.TryDeserializeBindings(savedRaw, keys, actions, row => KeymapBindings.Remove(row), out var restored) &&
+            restored.Count > 0)
+        {
+            foreach (var row in restored)
+            {
+                KeymapBindings.Add(row);
+            }
+            return;
+        }
+
+        LoadKeymapPresetsForSelected();
     }
 
     private void LoadKeymapPresetsForSelected()
@@ -1382,15 +1797,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (SelectedDevice is null) return;
         try
         {
+            var devId = SelectedDevice.LogicalDeviceId;
+            var serializedBindings = KeymapBindingViewModel.SerializeBindings(KeymapBindings);
             var payload = KeymapBindingViewModel.BuildKeymapCommandPayload(KeymapBindings);
-            var res = await _engine.Scheduler.SendControlAsync(SelectedDevice.LogicalDeviceId, new ControlCommand
+            var res = await _engine.Scheduler.SendControlAsync(devId, new ControlCommand
             {
                 Capability = "keymap",
                 ControlId = "keymap",
                 Payload = payload,
             });
             DebugResponseJson = JsonSerializer.Serialize(res, PrettyJson);
-            StatusMessage = $"已下发键位映射 ({KeymapBindings.Count} 条): {DebugResponseJson}";
+
+            bool ok = !res.TryGetValue("ok", out var okVal) ||
+                      !AdapterValueHelpers.TryGetBool(okVal, out var okBool) ||
+                      okBool;
+            bool cached = res.TryGetValue("cached", out var cachedVal) &&
+                          AdapterValueHelpers.TryGetBool(cachedVal, out var cachedBool) &&
+                          cachedBool;
+
+            if (ok || cached)
+            {
+                var patch = new Dictionary<string, object?> { ["keymap_bindings"] = serializedBindings };
+                _engine.Broker.UpdateDeviceConfig(devId, patch, merge: true);
+                SelectedDevice.Model.Config["keymap_bindings"] = serializedBindings;
+                LoadRawConfigForSelected(force: false);
+            }
+
+            StatusMessage = ok
+                ? $"已下发并保存键位映射 ({KeymapBindings.Count} 条): {DebugResponseJson}"
+                : cached
+                    ? $"已本地缓存键位映射 ({KeymapBindings.Count} 条，接入有线 USB 后可刷写): {DebugResponseJson}"
+                    : $"键位下发未成功: {DebugResponseJson}";
         }
         catch (Exception ex)
         {
@@ -1398,15 +1835,32 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void LoadRawConfigForSelected()
+    private void LoadRawConfigForSelected(bool force = false)
     {
         if (SelectedDevice is null) return;
         var dev = SelectedDevice.Model;
-        RawConfigJson = JsonSerializer.Serialize(dev.Config, PrettyJson);
         RawEndpointsSummary = string.Join(
             Environment.NewLine,
             dev.Endpoints.Select(e =>
                 $"[{e.State}] {e.Transport} | Key={e.EndpointKey} | VID={e.Vid ?? "-"} PID={e.Pid ?? "-"} BLE={e.BleAddress ?? "-"}"));
+
+        if (IsRawConfigDirty && !force)
+        {
+            return;
+        }
+
+        var serialized = JsonSerializer.Serialize(dev.Config, PrettyJson);
+        _isLoadingRawConfig = true;
+        try
+        {
+            _committedRawConfigJson = serialized;
+            RawConfigJson = serialized;
+            IsRawConfigDirty = false;
+        }
+        finally
+        {
+            _isLoadingRawConfig = false;
+        }
     }
 
     private void SaveRawConfigForSelected()
@@ -1426,6 +1880,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 dict[prop.Name] = AdapterValueHelpers.ConvertJsonElement(prop.Value);
             }
             _engine.Broker.UpdateDeviceConfig(SelectedDevice.LogicalDeviceId, dict, merge: false);
+            SelectedDevice.Model.Config = new Dictionary<string, object?>(dict, StringComparer.OrdinalIgnoreCase);
+            IsRawConfigDirty = false;
             RebuildSelectedDevicePanels();
             StatusMessage = "设备原始配置已持久化至 SQLite";
         }
@@ -1468,7 +1924,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async void ApplyControlAsync(ControlItemViewModel item)
+    private async void ApplyControlAsync(ControlItemViewModel item) =>
+        await ApplyControlItemAsync(item);
+
+    public async Task ApplyControlItemAsync(ControlItemViewModel item)
     {
         if (SelectedDevice is null) return;
         try
@@ -1482,6 +1941,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 Payload = payload,
             });
             _engine.Broker.UpdateDeviceConfig(devId, payload, merge: true);
+            item.MarkClean();
+            NotifyDirtyControlsChanged();
             StatusMessage = $"已下发控制 {item.Label} = {item.Value}";
             _ = Task.Run(async () =>
             {
@@ -1513,6 +1974,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         StatusMessage = $"正在主动查询 {logicalDeviceId}...";
         var res = await _engine.RefreshDeviceAsync(logicalDeviceId);
+        if (SelectedDevice is not null &&
+            SelectedDevice.LogicalDeviceId.Equals(logicalDeviceId, StringComparison.OrdinalIgnoreCase))
+        {
+            Dispatch(ForceClearDirtyAndSyncSelected);
+        }
         StatusMessage = res.Success
             ? $"已刷新 {logicalDeviceId} ({res.DurationMs} ms)"
             : $"刷新失败 ({logicalDeviceId}): {res.Error}";
@@ -1525,6 +1991,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try
         {
             var list = await _engine.RefreshAllDevicesAsync();
+            if (SelectedDevice is not null)
+            {
+                Dispatch(ForceClearDirtyAndSyncSelected);
+            }
             var okCount = list.Count(r => r.Success);
             StatusMessage = $"全部刷新完成: {okCount}/{list.Count} 台设备成功";
         }
@@ -1588,7 +2058,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private static void Dispatch(Action action)
     {
         var disp = System.Windows.Application.Current?.Dispatcher;
-        if (disp is null || disp.CheckAccess()) action();
+        if (disp is null || disp.HasShutdownStarted || disp.HasShutdownFinished || !disp.Thread.IsAlive || disp.CheckAccess()) action();
         else disp.BeginInvoke(action);
     }
 
