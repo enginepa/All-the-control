@@ -28,7 +28,7 @@ public sealed record SupportedDeviceEntry(
     List<PluginWindowItemViewModel> PluginWindows,
     bool HasPluginWindows);
 
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
 
@@ -52,7 +52,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _showTokenPlaintext;
     private string _gatewayErrorMessage = string.Empty;
 
-    private string _newRuleName = "自定义电量联动规则";
+    private string _newRuleName = string.Empty;
     private string _newRuleDeviceId = "*";
     private string _newRuleMetricKey = "battery_percent";
     private ComparisonOp _newRuleOperator = ComparisonOp.Lte;
@@ -137,9 +137,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool HasHeaderPluginWindows => HeaderPluginWindows.Count > 0;
     public int DirtyControlsCount => SelectedDeviceControls.Count(c => c.IsDirty);
     public bool HasDirtyControls => DirtyControlsCount > 0;
-    public string SelectedDeviceMetricsCountText => L.CurrentLocale == "en_US"
-        ? $"{SelectedDeviceMetrics.Count} metrics"
-        : $"{SelectedDeviceMetrics.Count} 项指标";
+    public string SelectedDeviceMetricsCountText => L.Format("control.drawer_metrics_count_fmt", ("count", SelectedDeviceMetrics.Count));
     public bool IsDeveloperMode
     {
         get => _isDeveloperMode;
@@ -239,9 +237,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get
         {
             int running = Instances.Count(i => string.Equals(i.State, "running", StringComparison.OrdinalIgnoreCase));
-            return L.CurrentLocale == "en_US"
-                ? $"Total host instances: {Instances.Count} ({running} running)"
-                : $"当前宿主实例: {Instances.Count} 个（运行中 {running} 个）";
+            return L.Format("instances.summary_fmt", ("total", Instances.Count), ("running", running));
         }
     }
 
@@ -323,9 +319,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
     public bool HasTrayWarning => !string.IsNullOrWhiteSpace(_trayWarningMessage);
 
-    public string PluginCountSummary => L.CurrentLocale == "en_US"
-        ? $"{_engine.Catalog.Plugins.Count} .NET Plugins · {SupportedDevices.Count} Models"
-        : $"已加载 {_engine.Catalog.Plugins.Count} 个 .NET 原生插件 · 支持 {SupportedDevices.Count} 款硬件型号";
+    public string PluginCountSummary => L.Format(
+        "catalog.plugin_count_fmt",
+        ("plugins", _engine.Catalog.Plugins.Count),
+        ("models", SupportedDevices.Count));
 
     public string CatalogSearchText
     {
@@ -445,10 +442,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DisplayedToken => ShowTokenPlaintext
         ? WsToken
         : (WsToken.Length > 8 ? $"{WsToken[..4]}••••••••••••••••{WsToken[^4..]}" : "••••••••");
-    public string GatewayClientSummary => $"HTTP+WS :{(_engine.Gateway.ActualPort > 0 ? _engine.Gateway.ActualPort : _gatewayPort)} · WS: {_engine.Gateway.ClientCount}";
+    public string GatewayClientSummary => !_engine.GatewayOptions.Enabled
+        ? L["status.gateway_disabled"]
+        : L.Format(
+            "status.gateway_running_fmt",
+            ("port", _engine.Gateway.ActualPort > 0 ? _engine.Gateway.ActualPort : _gatewayPort),
+            ("clients", _engine.Gateway.ClientCount));
 
-    public string NewRuleName { get => _newRuleName; set => SetField(ref _newRuleName, value); }
-    public string NewRuleDeviceId { get => _newRuleDeviceId; set => SetField(ref _newRuleDeviceId, value); }
+    public string NewRuleName
+    {
+        get => _newRuleName;
+        set
+        {
+            if (SetField(ref _newRuleName, value) && IsEditingRule)
+            {
+                OnPropertyChanged(nameof(AutomationBuilderHeaderTitle));
+            }
+        }
+    }
+    public string NewRuleDeviceId
+    {
+        get => _newRuleDeviceId;
+        set
+        {
+            if (_isRebuildingAutomationOptions) return;
+            var normalized = string.IsNullOrWhiteSpace(value) ? "*" : value;
+            if (SetField(ref _newRuleDeviceId, normalized))
+            {
+                RefreshAutomationTriggerMetrics();
+            }
+        }
+    }
     public string NewRuleMetricKey { get => _newRuleMetricKey; set => SetField(ref _newRuleMetricKey, value); }
     public ComparisonOp NewRuleOperator { get => _newRuleOperator; set => SetField(ref _newRuleOperator, value); }
     public double NewRuleThreshold { get => _newRuleThreshold; set => SetField(ref _newRuleThreshold, value); }
@@ -513,7 +537,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _wsToken = engine.GatewayOptions.Token;
         _isDeveloperMode = string.Equals(engine.Database.GetSetting("developer_mode"), "true", StringComparison.OrdinalIgnoreCase);
 
-        void OnAsyncCommandError(Exception ex) => Dispatch(() => StatusMessage = $"操作失败: {ex.Message}");
+        void OnAsyncCommandError(Exception ex) => Dispatch(() => StatusMessage = L.Format("status.op_failed", ("err", ex.Message)));
 
         RefreshAllCommand = new AsyncRelayCommand(RefreshAllAsync, onException: OnAsyncCommandError);
         RefreshSelectedDeviceCommand = new AsyncRelayCommand(
@@ -522,9 +546,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnAsyncCommandError);
         ScanHardwareCommand = new AsyncRelayCommand(async () =>
         {
-            StatusMessage = "正在扫描 USB HID / BLE 硬件...";
+            StatusMessage = L["status.scanning_hw"];
             await _engine.Broker.ScanOnceAsync();
-            StatusMessage = $"硬件扫描完成，当前已发现 {Devices.Count} 台设备";
+            StatusMessage = L.Format("status.scan_done", ("count", Devices.Count));
         }, onException: OnAsyncCommandError);
         ReloadPluginsCommand = new AsyncRelayCommand(async () =>
         {
@@ -547,18 +571,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnAsyncCommandError);
 
         AddUpsPresetsCommand = new RelayCommand(AddUpsPresets);
-        AddCustomPowerRuleCommand = new RelayCommand(AddCustomRule);
+        AddCustomPowerRuleCommand = new RelayCommand(SaveAutomationRule);
         ResetTokenCommand = new RelayCommand(() =>
         {
             WsToken = _engine.ResetGatewayToken();
-            StatusMessage = "WebSocket / REST Token 已重置";
+            StatusMessage = L["status.token_reset"];
         });
         CopyTokenCommand = new RelayCommand(() =>
         {
             try
             {
                 System.Windows.Clipboard.SetText(WsToken);
-                StatusMessage = "Token 已复制到剪贴板";
+                StatusMessage = L["status.token_copied"];
             }
             catch { }
         });
@@ -581,7 +605,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 if (rebuildTrayAction is null) return;
                 TrayStatusSummary = rebuildTrayAction();
                 TrayWarningMessage = getTrayWarning?.Invoke() ?? string.Empty;
-                StatusMessage = $"托盘诊断结果: {TrayStatusSummary}";
+                StatusMessage = L.Format("status.tray_diag", ("summary", TrayStatusSummary));
             },
             () => rebuildTrayAction is not null);
 
@@ -610,10 +634,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             PageNavigationRequested?.Invoke("settings");
         });
 
+        InitializeAutomationAndSettings();
         L.LocaleChanged += OnLocaleChanged;
+        _themeManager.ThemeChanged += OnThemeManagerThemeChanged;
         SubscribeEngineEvents();
         SyncAllSnapshots();
     }
+
+    private void OnThemeManagerThemeChanged(string themeId)
+    {
+        Dispatch(() =>
+        {
+            bool dark = !string.Equals(themeId, ThemeManager.LightThemeId, StringComparison.OrdinalIgnoreCase);
+            if (_isDarkTheme != dark)
+            {
+                _isDarkTheme = dark;
+                OnPropertyChanged(nameof(IsDarkTheme));
+            }
+        });
+    }
+
+    private void OnGatewayClientCountChanged(int _) => Dispatch(() => OnPropertyChanged(nameof(GatewayClientSummary)));
+
+    private void OnGatewayStateChanged() => Dispatch(() => OnPropertyChanged(nameof(GatewayClientSummary)));
 
     public async Task ApplyGatewaySettingsAsync()
     {
@@ -622,7 +665,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         if (!int.TryParse(rawPort, out var parsedPort) || parsedPort < 1 || parsedPort > 65535)
         {
-            var err = $"无效的监听端口 \"{rawPort}\"，请输入 1~65535 之间的整数。";
+            var err = L.Format("status.gateway_port_invalid", ("raw", rawPort));
             GatewayErrorMessage = err;
             StatusMessage = err;
             return;
@@ -630,7 +673,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         if (!WebSocketGateway.TryValidateEndpoint(rawAddr, parsedPort, out _, out var normalizedAddr, out var validationError, allowEphemeralZero: false))
         {
-            var err = validationError ?? "无效的监听地址或端口。";
+            var err = validationError ?? L["status.gateway_endpoint_invalid"];
             GatewayErrorMessage = err;
             StatusMessage = err;
             return;
@@ -643,12 +686,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             GatewayPort = _engine.Gateway.ActualPort > 0 ? _engine.Gateway.ActualPort : parsedPort;
             GatewayErrorMessage = string.Empty;
             OnPropertyChanged(nameof(GatewayClientSummary));
-            StatusMessage = $"网关监听配置已应用: {GatewayBindAddress}:{_engine.Gateway.ActualPort}";
+            StatusMessage = _engine.GatewayOptions.Enabled
+                ? L.Format("status.gateway_applied", ("addr", GatewayBindAddress), ("port", _engine.Gateway.ActualPort))
+                : L["status.gateway_saved_disabled"];
         }
         catch (Exception ex)
         {
             GatewayErrorMessage = ex.Message;
-            StatusMessage = $"网关监听配置应用失败: {ex.Message}";
+            StatusMessage = L.Format("status.gateway_apply_failed", ("err", ex.Message));
             OnPropertyChanged(nameof(GatewayClientSummary));
         }
     }
@@ -664,8 +709,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(InstancesSummaryText));
             OnPropertyChanged(nameof(TelemetryDrawerToggleTooltip));
             OnPropertyChanged(nameof(SelectedDeviceMetricsCountText));
+            OnPropertyChanged(nameof(GatewayClientSummary));
+            foreach (var card in Devices)
+            {
+                card.NotifyLocaleChanged();
+            }
+            RefreshLocalizedSettingsOptions();
+            RefreshAutomationLocalizedOptions();
+            RefreshAutomationDeviceOptions();
+            if (!IsEditingRule &&
+                (string.IsNullOrWhiteSpace(_newRuleName) ||
+                 string.Equals(_newRuleName, _lastDefaultRuleName, StringComparison.Ordinal)))
+            {
+                _lastDefaultRuleName = L["automation.default_rule_name"];
+                NewRuleName = _lastDefaultRuleName;
+            }
             SyncDeviceGroups();
             BuildSupportedCatalog();
+            SyncAutomationRules();
             RebuildSelectedDevicePanels();
         });
     }
@@ -695,7 +756,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"打开插件窗口失败: {ex.Message}";
+            StatusMessage = L.Format("status.plugin_window_failed", ("err", ex.Message));
         }
     }
 
@@ -705,6 +766,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _engine.DeviceRemoved += OnDeviceRemoved;
         _engine.InstanceChanged += OnInstanceChanged;
         _engine.AutomationExecuted += OnAutomationExecuted;
+        _engine.Gateway.ClientCountChanged += OnGatewayClientCountChanged;
+        _engine.Gateway.StateChanged += OnGatewayStateChanged;
     }
 
     private void OnDeviceUpdated(LogicalDevice dev)
@@ -757,6 +820,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 }
             }
             SyncIgnoredEndpoints();
+            RefreshAutomationDeviceOptions();
         });
     }
 
@@ -777,6 +841,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
             ApplyDeviceGroupFilter();
             SyncIgnoredEndpoints();
+            RefreshAutomationDeviceOptions();
         });
     }
 
@@ -791,7 +856,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 AutomationLogs.RemoveAt(AutomationLogs.Count - 1);
             }
-            StatusMessage = $"自动化规则触发: {rec.RuleName}";
+            StatusMessage = L.Format("status.automation_triggered", ("name", rec.RuleName));
         });
     }
 
@@ -810,6 +875,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SyncDeviceGroups();
         BuildSupportedCatalog();
         SyncInstances();
+        RefreshAutomationDeviceOptions();
         SyncAutomationRules();
         SyncIgnoredEndpoints();
 
@@ -853,7 +919,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     L.GetPluginText(plugin, "plugin.name", plugin.Name),
                     L.GetPluginText(plugin, "plugin.description", plugin.Description),
                     FormatMatchSummary(plugin.Match),
-                    "标准插件配置",
+                    L["catalog.standard_plugin_profile"],
                     string.Join(", ", plugin.Capabilities.Select(c => c.Type)),
                     winItems,
                     winItems.Count > 0));
@@ -977,7 +1043,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SyncDeviceGroups();
         var created = DeviceGroups.FirstOrDefault(g => g.Id == rec.Id);
         if (created is not null) SelectedDeviceGroup = created;
-        StatusMessage = $"已创建设备分组「{trimmed}」";
+        StatusMessage = L.Format("status.group_created", ("name", trimmed));
         return created;
     }
 
@@ -997,7 +1063,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             SortOrder = Math.Max(0, idx),
         });
         SyncDeviceGroups();
-        StatusMessage = $"已将分组重命名为「{trimmed}」";
+        StatusMessage = L.Format("status.group_renamed", ("name", trimmed));
         return true;
     }
 
@@ -1013,7 +1079,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _selectedDeviceGroup = DeviceGroups.FirstOrDefault();
         }
         SyncDeviceGroups();
-        StatusMessage = $"已删除分组「{tab.Name}」（组内设备已保留在「全部」中）";
+        StatusMessage = L.Format("status.group_deleted", ("name", tab.Name));
         return true;
     }
 
@@ -1038,7 +1104,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var groupLabel = normalizedGid is null
             ? L["devices.menu_group_none"]
             : (DeviceGroups.FirstOrDefault(g => g.Id == normalizedGid)?.Name ?? normalizedGid);
-        StatusMessage = $"已更新设备分组：{groupLabel}";
+        StatusMessage = L.Format("status.group_updated", ("name", groupLabel));
     }
 
     public IReadOnlyList<DeviceCardViewModel> GetMergeCandidatesFor(DeviceCardViewModel source) =>
@@ -1053,7 +1119,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (merged is not null)
         {
             SyncDeviceGroups();
-            StatusMessage = $"已手动合并逻辑设备至「{merged.DisplayName}」（当前共 {merged.Endpoints.Count} 个物理通道）";
+            StatusMessage = L.Format("status.device_merged", ("name", merged.DisplayName), ("count", merged.Endpoints.Count));
         }
     }
 
@@ -1063,7 +1129,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (splitList.Count > 0)
         {
             SyncDeviceGroups();
-            StatusMessage = $"已拆分出 {splitList.Count} 个独立逻辑设备";
+            StatusMessage = L.Format("status.device_split", ("count", splitList.Count));
         }
     }
 
@@ -1136,9 +1202,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 var pluginSections = grp.Select(x => x.Section).ToList();
                 int modelCount = pluginSections.Sum(p => p.Models.Count);
                 var archSet = string.Join(" / ", pluginSections.Select(p => p.Arch).Distinct(StringComparer.OrdinalIgnoreCase));
-                string subtitle = L.CurrentLocale == "en_US"
-                    ? $"{pluginSections.Count} plugin(s) · {archSet}"
-                    : $"{pluginSections.Count} 个插件 · {archSet}";
+                string subtitle = L.Format("catalog.group_subtitle_fmt", ("plugins", pluginSections.Count), ("arch", archSet));
+                string detailSummary = L.Format("catalog.detail_summary_fmt", ("plugins", pluginSections.Count), ("models", modelCount));
                 CatalogGroups.Add(new CatalogGroupViewModel(
                     $"brand:{grp.Key}",
                     grp.First().BrandTitle,
@@ -1146,7 +1211,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     $"{modelCount}",
                     modelCount,
                     pluginSections.Count,
-                    pluginSections));
+                    pluginSections,
+                    detailSummary));
             }
         }
         else
@@ -1154,6 +1220,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             foreach (var item in sections.OrderBy(s => s.Section.PluginId, StringComparer.OrdinalIgnoreCase))
             {
                 var s = item.Section;
+                string detailSummary = L.Format("catalog.detail_summary_fmt", ("plugins", 1), ("models", s.Models.Count));
                 CatalogGroups.Add(new CatalogGroupViewModel(
                     $"plugin:{s.PluginId}",
                     s.PluginName,
@@ -1161,7 +1228,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     $"{s.Models.Count}",
                     s.Models.Count,
                     1,
-                    [s]));
+                    [s],
+                    detailSummary));
             }
         }
 
@@ -1178,19 +1246,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string ResolveBrandDisplayName(string pluginId, string pluginName)
     {
         var key = ResolveBrandKey(pluginId);
-        bool en = string.Equals(L.CurrentLocale, "en_US", StringComparison.OrdinalIgnoreCase);
         return key switch
         {
-            "ecoflow" => en ? "EcoFlow" : "正浩 EcoFlow",
-            "inphic" => en ? "INPHIC" : "英菲克 INPHIC",
-            "langtu" => en ? "LANGTU" : "狼途 LANGTU",
+            "ecoflow" => L["catalog.brand_ecoflow"],
+            "inphic" => L["catalog.brand_inphic"],
+            "langtu" => L["catalog.brand_langtu"],
             _ => !string.IsNullOrWhiteSpace(pluginName)
                 ? pluginName.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0]
                 : char.ToUpperInvariant(key[0]) + key[1..],
         };
     }
 
-    private static string FormatMatchSummary(PluginMatch? match, Dictionary<string, JsonElement>? pparams = null)
+    private string FormatMatchSummary(PluginMatch? match, Dictionary<string, JsonElement>? pparams = null)
     {
         var parts = new List<string>();
         if (match?.UsbHid is { Count: > 0 } hids)
@@ -1209,7 +1276,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var mfg = bles.Where(b => b.ManufacturerId.HasValue).Select(b => $"Mfg={b.ManufacturerId}").Distinct().ToList();
             parts.Add(mfg.Count > 0 ? $"BLE ({string.Join(", ", mfg)})" : "BLE GATT");
         }
-        return parts.Count > 0 ? string.Join(" | ", parts) : "协议匹配";
+        return parts.Count > 0 ? string.Join(" | ", parts) : L["catalog.protocol_match"];
     }
 
     private static string FormatSpecsSummary(Dictionary<string, JsonElement> pparams, List<CapabilityDeclaration> caps)
@@ -1240,7 +1307,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             SelectedDevice = card;
             CurrentPageTag = "control";
             PageNavigationRequested?.Invoke("control");
-        });
+        },
+        L);
 
     private void SyncInstances()
     {
@@ -1262,8 +1330,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             AutomationRules.Add(new AutomationRuleViewModel(
                 r,
                 rule => _engine.Automation.SaveRule(rule),
-                ruleId => { _engine.Automation.DeleteRule(ruleId); SyncAutomationRules(); },
-                ruleId => _engine.Automation.TriggerRuleManuallyAsync(ruleId)));
+                ruleId =>
+                {
+                    if (string.Equals(EditingRuleId, ruleId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        EditingRuleId = null;
+                    }
+                    _engine.Automation.DeleteRule(ruleId);
+                    SyncAutomationRules();
+                },
+                ruleId => _engine.Automation.TriggerRuleManuallyAsync(ruleId),
+                BeginEditAutomationRule,
+                FormatAutomationRuleSummary));
         }
     }
 
@@ -1824,14 +1902,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
 
             StatusMessage = ok
-                ? $"已下发并保存键位映射 ({KeymapBindings.Count} 条): {DebugResponseJson}"
+                ? L.Format("status.keymap_applied", ("count", KeymapBindings.Count))
                 : cached
-                    ? $"已本地缓存键位映射 ({KeymapBindings.Count} 条，接入有线 USB 后可刷写): {DebugResponseJson}"
-                    : $"键位下发未成功: {DebugResponseJson}";
+                    ? L.Format("status.keymap_cached", ("count", KeymapBindings.Count))
+                    : L.Format("status.keymap_not_ok", ("resp", DebugResponseJson));
         }
         catch (Exception ex)
         {
-            StatusMessage = $"下发键位失败: {ex.Message}";
+            StatusMessage = L.Format("status.keymap_failed", ("err", ex.Message));
         }
     }
 
@@ -1871,7 +1949,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(RawConfigJson) ? "{}" : RawConfigJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                StatusMessage = "配置 JSON 必须是对象 {}";
+                StatusMessage = L["status.raw_cfg_must_obj"];
                 return;
             }
             var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -1883,11 +1961,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             SelectedDevice.Model.Config = new Dictionary<string, object?>(dict, StringComparer.OrdinalIgnoreCase);
             IsRawConfigDirty = false;
             RebuildSelectedDevicePanels();
-            StatusMessage = "设备原始配置已持久化至 SQLite";
+            StatusMessage = L["status.raw_cfg_saved"];
         }
         catch (Exception ex)
         {
-            StatusMessage = $"保存原始配置失败: {ex.Message}";
+            StatusMessage = L.Format("status.raw_cfg_failed", ("err", ex.Message));
         }
     }
 
@@ -1899,7 +1977,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(DebugPayloadJson) ? "{}" : DebugPayloadJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                StatusMessage = "指令载荷必须是 JSON 对象 {}";
+                StatusMessage = L["status.debug_payload_must_obj"];
                 return;
             }
             var payload = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -1915,12 +1993,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 Payload = payload,
             });
             DebugResponseJson = JsonSerializer.Serialize(res, PrettyJson);
-            StatusMessage = $"原始指令 {DebugCapability} 执行成功";
+            StatusMessage = L.Format("status.debug_sent_ok", ("cap", DebugCapability));
         }
         catch (Exception ex)
         {
             DebugResponseJson = JsonSerializer.Serialize(new { ok = false, error = ex.Message }, PrettyJson);
-            StatusMessage = $"原始指令执行失败: {ex.Message}";
+            StatusMessage = L.Format("status.debug_sent_failed", ("err", ex.Message));
         }
     }
 
@@ -1943,7 +2021,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _engine.Broker.UpdateDeviceConfig(devId, payload, merge: true);
             item.MarkClean();
             NotifyDirtyControlsChanged();
-            StatusMessage = $"已下发控制 {item.Label} = {item.Value}";
+            StatusMessage = L.Format("status.control_applied", ("label", item.Label), ("val", item.Value));
             _ = Task.Run(async () =>
             {
                 await Task.Delay(400).ConfigureAwait(false);
@@ -1952,7 +2030,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            StatusMessage = $"控制下发失败: {ex.Message}";
+            StatusMessage = L.Format("status.control_failed", ("err", ex.Message));
         }
     }
 
@@ -1962,17 +2040,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try
         {
             var seq = await _engine.Scheduler.PushFrameAsync(SelectedDevice.LogicalDeviceId, bytes, width, height, fmt);
-            StatusMessage = $"已通过零拷贝 SHM 推送 RGB 帧 seq={seq} ({bytes.Length} B)";
+            StatusMessage = L.Format("status.shm_pushed", ("seq", seq), ("bytes", bytes.Length));
         }
         catch (Exception ex)
         {
-            StatusMessage = $"SHM 帧推送受限: {ex.Message}";
+            StatusMessage = L.Format("status.shm_failed", ("err", ex.Message));
         }
     }
 
     private async Task RefreshSingleAsync(string logicalDeviceId)
     {
-        StatusMessage = $"正在主动查询 {logicalDeviceId}...";
+        StatusMessage = L.Format("status.refreshing_single", ("id", logicalDeviceId));
         var res = await _engine.RefreshDeviceAsync(logicalDeviceId);
         if (SelectedDevice is not null &&
             SelectedDevice.LogicalDeviceId.Equals(logicalDeviceId, StringComparison.OrdinalIgnoreCase))
@@ -1980,14 +2058,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             Dispatch(ForceClearDirtyAndSyncSelected);
         }
         StatusMessage = res.Success
-            ? $"已刷新 {logicalDeviceId} ({res.DurationMs} ms)"
-            : $"刷新失败 ({logicalDeviceId}): {res.Error}";
+            ? L.Format("status.refreshed_single", ("id", logicalDeviceId), ("ms", res.DurationMs))
+            : L.Format("status.refresh_failed", ("id", logicalDeviceId), ("err", res.Error));
     }
 
     private async Task RefreshAllAsync()
     {
         IsGlobalRefreshing = true;
-        StatusMessage = "正在全局刷新所有在线设备...";
+        StatusMessage = L["status.refreshing_all"];
         try
         {
             var list = await _engine.RefreshAllDevicesAsync();
@@ -1996,7 +2074,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 Dispatch(ForceClearDirtyAndSyncSelected);
             }
             var okCount = list.Count(r => r.Success);
-            StatusMessage = $"全部刷新完成: {okCount}/{list.Count} 台设备成功";
+            StatusMessage = L.Format("status.refreshed_all", ("ok", okCount), ("total", list.Count));
         }
         finally
         {
@@ -2011,48 +2089,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _engine.Automation.SaveRule(preset);
         }
         SyncAutomationRules();
-        StatusMessage = "已导入 UPS 低电量预警与 60s 可取消关机保护预设";
-    }
-
-    private void AddCustomRule()
-    {
-        var rule = new AutomationRule
-        {
-            Id = Guid.NewGuid().ToString("N")[..10],
-            Name = string.IsNullOrWhiteSpace(NewRuleName) ? "自定义规则" : NewRuleName.Trim(),
-            Enabled = true,
-            Trigger = new AutomationTrigger
-            {
-                Kind = TriggerKind.TelemetryThreshold,
-                DeviceId = string.IsNullOrWhiteSpace(NewRuleDeviceId) ? "*" : NewRuleDeviceId.Trim(),
-                MetricKey = string.IsNullOrWhiteSpace(NewRuleMetricKey) ? "battery_percent" : NewRuleMetricKey.Trim(),
-                Operator = NewRuleOperator,
-                Threshold = NewRuleThreshold,
-            },
-            SustainedSeconds = Math.Max(0, NewRuleSustained),
-            Hysteresis = 5.0,
-            CooldownSeconds = 300,
-            Actions =
-            [
-                NewRulePowerAction == PowerActionKind.None || NewRulePowerAction == PowerActionKind.NotifyOnly
-                    ? new AutomationAction
-                    {
-                        Kind = ActionKind.Notify,
-                        NotificationTitle = NewRuleName,
-                        NotificationMessage = $"{NewRuleMetricKey} {NewRuleOperator} {NewRuleThreshold}",
-                        PlaySound = true,
-                    }
-                    : new AutomationAction
-                    {
-                        Kind = ActionKind.SystemPower,
-                        PowerAction = NewRulePowerAction,
-                        CountdownSeconds = Math.Clamp(NewRuleCountdownSec, 5, 3600),
-                    },
-            ],
-        };
-        _engine.Automation.SaveRule(rule);
-        SyncAutomationRules();
-        StatusMessage = $"已创建自动化规则: {rule.Name}";
+        StatusMessage = L["status.ups_presets_imported"];
     }
 
     private static void Dispatch(Action action)
@@ -2067,10 +2104,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         L.LocaleChanged -= OnLocaleChanged;
+        _themeManager.ThemeChanged -= OnThemeManagerThemeChanged;
         _engine.DeviceUpdated -= OnDeviceUpdated;
         _engine.DeviceRemoved -= OnDeviceRemoved;
         _engine.InstanceChanged -= OnInstanceChanged;
         _engine.AutomationExecuted -= OnAutomationExecuted;
+        _engine.Gateway.ClientCountChanged -= OnGatewayClientCountChanged;
+        _engine.Gateway.StateChanged -= OnGatewayStateChanged;
         Devices.Clear();
         FilteredDevices.Clear();
         DeviceGroups.Clear();

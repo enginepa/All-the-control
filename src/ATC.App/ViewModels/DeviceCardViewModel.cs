@@ -1,4 +1,5 @@
 using System.Globalization;
+using ATC.App.Services;
 using ATC.Sdk.Adapters;
 using ATC.Sdk.Models;
 using Wpf.Ui.Controls;
@@ -268,6 +269,7 @@ public sealed class DeviceCardViewModel : ObservableObject
     private readonly Func<string, bool, Task> _deleteAsync;
     private readonly Func<string, TransportPreference, Task> _switchTransportAsync;
     private readonly Action<DeviceCardViewModel> _selectAction;
+    private readonly LocalizationService? _loc;
 
     private bool _isRefreshing;
     private string? _groupId;
@@ -309,16 +311,16 @@ public sealed class DeviceCardViewModel : ObservableObject
     public int BatteryPercent => Model.LastTelemetry?.BatteryPercent ?? 0;
     public bool HasBattery => Model.LastTelemetry?.BatteryPercent.HasValue ?? false;
     public string BatterySummary => HasBattery
-        ? $"{BatteryPercent}% {(Model.LastTelemetry?.Charging == true ? "⚡ 充电中" : "🔋 放电/供电")}"
-        : "未报告电量";
+        ? $"{BatteryPercent}% {(Model.LastTelemetry?.Charging == true ? T("device.charging", "Charging") : T("device.discharging", "Discharging"))}"
+        : T("device.battery_unknown", "No battery telemetry");
     public string ChannelsSummary => Model.Endpoints.Count == 0
-        ? "无物理通道"
+        ? T("device.no_channels", "No physical channels")
         : string.Join(" / ", Model.Endpoints.Select(e => $"{e.Transport.ToProtocolString()}({e.State})").Distinct());
     public string LastRefreshedText => Model.LastRefreshedUtc.HasValue
-        ? $"上次刷新: {Model.LastRefreshedUtc.Value.LocalDateTime:HH:mm:ss}"
-        : "尚未主动刷新";
+        ? FormatT("device.last_refreshed", "Last refreshed: {time}", ("time", Model.LastRefreshedUtc.Value.LocalDateTime.ToString("HH:mm:ss")))
+        : T("device.never_refreshed", "Not refreshed yet");
     public string ConflictsText => Model.RunningConflicts.Count > 0
-        ? $"⚠ 冲突进程: {string.Join(", ", Model.RunningConflicts)}"
+        ? FormatT("device.conflicts_fmt", "Conflicting process: {list}", ("list", string.Join(", ", Model.RunningConflicts)))
         : string.Empty;
     public bool HasConflicts => Model.RunningConflicts.Count > 0;
     public bool SupportsRgbMatrix => Model.Capabilities.Any(c => c.Type.Equals("rgb_matrix", StringComparison.OrdinalIgnoreCase));
@@ -348,7 +350,9 @@ public sealed class DeviceCardViewModel : ObservableObject
         }
     }
 
-    public string RefreshButtonLabel => IsRefreshing ? "刷新中..." : "刷新";
+    public string RefreshButtonLabel => IsRefreshing
+        ? T("device.refreshing", "Refreshing...")
+        : T("devices.btn_refresh", "Refresh");
 
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand DisconnectCommand { get; }
@@ -364,7 +368,8 @@ public sealed class DeviceCardViewModel : ObservableObject
         Func<string, Task> reconnectAsync,
         Func<string, bool, Task> deleteAsync,
         Func<string, TransportPreference, Task> switchTransportAsync,
-        Action<DeviceCardViewModel> selectAction)
+        Action<DeviceCardViewModel> selectAction,
+        LocalizationService? localization = null)
     {
         Model = model;
         _refreshAsync = refreshAsync;
@@ -373,6 +378,7 @@ public sealed class DeviceCardViewModel : ObservableObject
         _deleteAsync = deleteAsync;
         _switchTransportAsync = switchTransportAsync;
         _selectAction = selectAction;
+        _loc = localization;
 
         RefreshCommand = new AsyncRelayCommand(async () =>
         {
@@ -386,6 +392,28 @@ public sealed class DeviceCardViewModel : ObservableObject
         DeleteCommand = new AsyncRelayCommand(() => _deleteAsync(LogicalDeviceId, false));
         DeleteAndIgnoreCommand = new AsyncRelayCommand(() => _deleteAsync(LogicalDeviceId, true));
         SelectCommand = new RelayCommand(() => _selectAction(this));
+    }
+
+    public void NotifyLocaleChanged()
+    {
+        OnPropertyChanged(nameof(BatterySummary));
+        OnPropertyChanged(nameof(ChannelsSummary));
+        OnPropertyChanged(nameof(LastRefreshedText));
+        OnPropertyChanged(nameof(ConflictsText));
+        OnPropertyChanged(nameof(RefreshButtonLabel));
+    }
+
+    private string T(string key, string fallback) => _loc is not null ? _loc[key] : fallback;
+
+    private string FormatT(string key, string fallback, params (string Name, object? Value)[] args)
+    {
+        if (_loc is not null) return _loc.Format(key, args);
+        var text = fallback;
+        foreach (var (name, val) in args)
+        {
+            text = text.Replace($"{{{name}}}", val?.ToString() ?? string.Empty, StringComparison.Ordinal);
+        }
+        return text;
     }
 
     public void SetGroupInfo(string? groupId, string? groupName)

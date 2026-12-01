@@ -51,6 +51,16 @@ public sealed class AtcEngine : IAsyncDisposable
         PowerExecutor = new SystemPowerExecutor { DryRun = dryRunPower };
         Automation = new AutomationEngine(Database, PowerExecutor);
 
+        var rawEnabled = Database.GetSetting("ws_enabled");
+        var gatewayEnabled = string.IsNullOrWhiteSpace(rawEnabled) ||
+                             !string.Equals(rawEnabled, "false", StringComparison.OrdinalIgnoreCase);
+
+        if (double.TryParse(Database.GetSetting("bg_poll_interval_sec"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var pollSec) &&
+            pollSec is >= 0.5 and <= 60.0)
+        {
+            Broker.SetPollInterval(TimeSpan.FromSeconds(pollSec));
+        }
+
         var rawBindAddr = Database.GetSetting("ws_bind_address") ?? "127.0.0.1";
         var rawPort = overrideGatewayPort ?? (int.TryParse(Database.GetSetting("ws_port"), out var p) ? p : 17650);
         if (!WebSocketGateway.TryValidateEndpoint(rawBindAddr, rawPort, out _, out var bindAddr, out _, allowEphemeralZero: overrideGatewayPort == 0))
@@ -64,6 +74,7 @@ public sealed class AtcEngine : IAsyncDisposable
 
         GatewayOptions = new GatewaySecurityOptions
         {
+            Enabled = gatewayEnabled,
             BindAddress = bindAddr,
             Port = port,
             AllowLoopbackWithoutToken = allowLoopback,
@@ -157,7 +168,10 @@ public sealed class AtcEngine : IAsyncDisposable
         Broker.HydrateCatalogMetadata();
         Scheduler.Start();
         Automation.Start();
-        Gateway.Start();
+        if (GatewayOptions.Enabled)
+        {
+            Gateway.Start();
+        }
         await Broker.ScanOnceAsync(ct).ConfigureAwait(false);
         if (_startDiscoveryLoop)
         {
@@ -191,6 +205,31 @@ public sealed class AtcEngine : IAsyncDisposable
         return token;
     }
 
+    public async Task SetGatewayEnabledAsync(bool enabled)
+    {
+        if (enabled)
+        {
+            if (!Gateway.IsListening)
+            {
+                Gateway.Start();
+            }
+        }
+        else
+        {
+            await Gateway.StopAsync().ConfigureAwait(false);
+        }
+
+        GatewayOptions.Enabled = enabled;
+        Database.SetSetting("ws_enabled", enabled ? "true" : "false");
+    }
+
+    public void UpdateBackgroundPollInterval(double seconds)
+    {
+        var clamped = Math.Clamp(seconds, 0.5, 60.0);
+        Broker.SetPollInterval(TimeSpan.FromSeconds(clamped));
+        Database.SetSetting("bg_poll_interval_sec", clamped.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     public async Task UpdateGatewaySettingsAsync(string bindAddress, int port, bool allowLoopbackWithoutToken)
     {
         if (!WebSocketGateway.TryValidateEndpoint(bindAddress, port, out _, out var normalizedAddr, out var err, allowEphemeralZero: false))
@@ -198,8 +237,17 @@ public sealed class AtcEngine : IAsyncDisposable
             throw new ArgumentException(err ?? "无效的网关监听配置。");
         }
 
-        await Gateway.RestartAsync(normalizedAddr, port, allowLoopbackWithoutToken, GatewayOptions.Token)
-            .ConfigureAwait(false);
+        if (GatewayOptions.Enabled)
+        {
+            await Gateway.RestartAsync(normalizedAddr, port, allowLoopbackWithoutToken, GatewayOptions.Token)
+                .ConfigureAwait(false);
+        }
+        else
+        {
+            GatewayOptions.BindAddress = normalizedAddr;
+            GatewayOptions.Port = port;
+            GatewayOptions.AllowLoopbackWithoutToken = allowLoopbackWithoutToken;
+        }
 
         Database.SetSetting("ws_bind_address", normalizedAddr);
         Database.SetSetting("ws_port", port.ToString());

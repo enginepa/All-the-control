@@ -37,7 +37,11 @@ public sealed class WebSocketGateway : IAsyncDisposable
     public Func<HttpGatewayRequest, CancellationToken, Task<HttpGatewayResponse>>? OnHttpRequestAsync { get; set; }
 
     public int ActualPort { get; private set; }
+    public bool IsListening => _listener is not null;
     public int ClientCount => _clients.Count;
+
+    public event Action<int>? ClientCountChanged;
+    public event Action? StateChanged;
 
     public WebSocketGateway(GatewaySecurityOptions options)
     {
@@ -112,6 +116,7 @@ public sealed class WebSocketGateway : IAsyncDisposable
         ActualPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _cts = new CancellationTokenSource();
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        StateChanged?.Invoke();
     }
 
     public async Task RestartAsync(string bindAddress, int port, bool allowLoopbackWithoutToken, string token)
@@ -201,7 +206,10 @@ public sealed class WebSocketGateway : IAsyncDisposable
             var session = kv.Value;
             if (session.Socket.State != WebSocketState.Open)
             {
-                _clients.TryRemove(kv.Key, out _);
+                if (_clients.TryRemove(kv.Key, out _))
+                {
+                    NotifyClientCountChanged();
+                }
                 continue;
             }
             _ = SendFrameSafeAsync(session, bytes, ct);
@@ -349,6 +357,7 @@ public sealed class WebSocketGateway : IAsyncDisposable
         var sessionId = Guid.NewGuid().ToString("N");
         var session = new ClientSession(sessionId, ws);
         _clients[sessionId] = session;
+        NotifyClientCountChanged();
 
         try
         {
@@ -368,7 +377,10 @@ public sealed class WebSocketGateway : IAsyncDisposable
         }
         finally
         {
-            _clients.TryRemove(sessionId, out _);
+            if (_clients.TryRemove(sessionId, out _))
+            {
+                NotifyClientCountChanged();
+            }
             session.SendLock.Dispose();
         }
     }
@@ -514,7 +526,10 @@ public sealed class WebSocketGateway : IAsyncDisposable
         }
         catch
         {
-            _clients.TryRemove(session.Id, out _);
+            if (_clients.TryRemove(session.Id, out _))
+            {
+                NotifyClientCountChanged();
+            }
         }
         finally
         {
@@ -704,16 +719,32 @@ public sealed class WebSocketGateway : IAsyncDisposable
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }
 
+    private void NotifyClientCountChanged()
+    {
+        try
+        {
+            ClientCountChanged?.Invoke(_clients.Count);
+        }
+        catch
+        {
+            // Never let subscriber exceptions disrupt gateway IO.
+        }
+    }
+
     public async Task StopAsync()
     {
+        bool hadListener = _listener is not null;
         _cts?.Cancel();
         _listener?.Stop();
         _listener = null;
+        ActualPort = 0;
 
+        bool removedAny = false;
         foreach (var kv in _clients)
         {
             if (_clients.TryRemove(kv.Key, out var session))
             {
+                removedAny = true;
                 try
                 {
                     if (session.Socket.State == WebSocketState.Open)
@@ -745,6 +776,15 @@ public sealed class WebSocketGateway : IAsyncDisposable
         _cts?.Dispose();
         _cts = null;
         _acceptLoop = null;
+
+        if (removedAny)
+        {
+            NotifyClientCountChanged();
+        }
+        if (hadListener)
+        {
+            StateChanged?.Invoke();
+        }
     }
 
     public async ValueTask DisposeAsync()

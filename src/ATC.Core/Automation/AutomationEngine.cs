@@ -81,17 +81,23 @@ public sealed class AutomationEngine : IDisposable
     public void SaveRule(AutomationRule rule)
     {
         _rules[rule.Id] = rule;
+        ResetRuleState(rule.Id);
         _db.UpsertAutomationRule(rule);
         RulesChanged?.Invoke(GetRules());
+    }
+
+    public void ResetRuleState(string ruleId)
+    {
+        foreach (var k in _states.Keys.Where(k => k.StartsWith(ruleId + "::", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            _states.TryRemove(k, out _);
+        }
     }
 
     public bool DeleteRule(string ruleId)
     {
         var ok = _rules.TryRemove(ruleId, out _);
-        foreach (var k in _states.Keys.Where(k => k.StartsWith(ruleId + "::", StringComparison.OrdinalIgnoreCase)).ToList())
-        {
-            _states.TryRemove(k, out _);
-        }
+        ResetRuleState(ruleId);
         _db.DeleteAutomationRule(ruleId);
         RulesChanged?.Invoke(GetRules());
         return ok;

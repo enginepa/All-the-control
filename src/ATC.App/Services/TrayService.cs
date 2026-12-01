@@ -640,9 +640,16 @@ public sealed class TrayService : IDisposable
         _viewModel?.Dispose();
         _viewModel = null;
 
-        if (!_disposed && !IsRegistered)
+        bool exitOnClose = string.Equals(
+            _engine.Database.GetSetting("close_window_behavior"),
+            "exit",
+            StringComparison.OrdinalIgnoreCase);
+
+        if (!_disposed && (!IsRegistered || exitOnClose))
         {
-            WriteDiagnosticLog("Tray[close_guard] Tray icon is not registered; exiting ATC cleanly on MainWindow close.");
+            WriteDiagnosticLog(exitOnClose
+                ? "Tray[close_action] User configured close_window_behavior=exit; exiting ATC cleanly."
+                : "Tray[close_guard] Tray icon is not registered; exiting ATC cleanly on MainWindow close.");
             DispatchOnUi(_exitApplication);
             return;
         }

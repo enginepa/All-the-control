@@ -20,6 +20,19 @@
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
+    <!-- Custom Background Image + Dimming Overlay Layer -->
+    <Image x:Name="CustomBgImage"
+           Grid.RowSpan="3"
+           Stretch="UniformToFill"
+           IsHitTestVisible="False"
+           Visibility="Collapsed"
+           Panel.ZIndex="-2" />
+    <Border x:Name="CustomBgOverlay"
+            Grid.RowSpan="3"
+            IsHitTestVisible="False"
+            Visibility="Collapsed"
+            Panel.ZIndex="-1" />
+
     <!-- Windows 11 TitleBar -->
     <ui:TitleBar x:Name="MainTitleBar"
                  Grid.Row="0"

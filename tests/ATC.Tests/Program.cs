@@ -64,6 +64,7 @@ internal static class Program
         }
 
         try { File.Delete(LogPath); } catch { }
+        DesktopPreferencesService.AllowRegistryWrites = false;
         Log("ENTER_MAIN");
 
         var realPluginsDir = FindRealPluginsDirectory();
@@ -125,6 +126,9 @@ internal static class Program
 
             await TestControlPageRefactorAndTelemetryInteractionFixesAsync(realPluginsDir, realLocalesDir);
             Log("[PASS] Test 10: ControlPage plugin-declared tabs + outer collapsible telemetry drawer (#7) + dirty guard (#12) + slider snap/F0 (#13) + in-place metric updates (#14) + keymap SQLite persistence (#15).");
+
+            await TestAutomationUpgradeSettingsExpansionAndLiveSyncAsync(engine, wsPort, realPluginsDir, realLocalesDir);
+            Log("[PASS] Test 11: Automation cascading builder + rule edit/debounce reset (#10) + Gateway master switch + 5 backdrops + desktop settings (#11) + full i18n + ThemeChanged + WS ClientCountChanged (#16).");
 
             Log("DOTNET_ALL_TESTS_PASSED");
             return 0;
@@ -1112,6 +1116,246 @@ internal static class Program
                    vm3.KeymapBindings[1].RepeatTimes == 4 &&
                    vm3.KeymapBindings[1].MacroStepsText == "Q:15, E:25, Space:40",
                 "SQLite cold reload must restore persisted keymap_bindings (JsonElement) accurately.");
+        }
+        finally
+        {
+            try { Directory.Delete(tempData, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task TestAutomationUpgradeSettingsExpansionAndLiveSyncAsync(
+        AtcEngine liveEngine,
+        int liveWsPort,
+        string realPluginsDir,
+        string realLocalesDir)
+    {
+        DesktopPreferencesService.AllowRegistryWrites = false;
+
+        // 1. Live WebSocketGateway.ClientCountChanged -> MainViewModel.GatewayClientSummary sync (#16)
+        var liveTheme = new ThemeManager("", liveEngine.Database);
+        var liveLoc = new LocalizationService(realLocalesDir, liveEngine.Database);
+        using (var liveVm = new MainViewModel(liveEngine, liveTheme, liveLoc))
+        {
+            int countChangedHits = 0;
+            void OnWsCount(int _) => countChangedHits++;
+            liveEngine.Gateway.ClientCountChanged += OnWsCount;
+            try
+            {
+                Assert(liveVm.GatewayClientSummary.Contains("WS: 0"), $"Expected initial WS: 0, got '{liveVm.GatewayClientSummary}'.");
+                int activePort = liveEngine.Gateway.ActualPort > 0 ? liveEngine.Gateway.ActualPort : liveWsPort;
+                using (var ws = CreateLoopbackClient())
+                {
+                    ws.Options.SetRequestHeader("Authorization", $"Bearer {liveEngine.GatewayOptions.Token}");
+                    await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{activePort}/ws"), CancellationToken.None);
+                    _ = await ReceiveTextAsync(ws);
+                    Assert(liveEngine.Gateway.ClientCount == 1 && countChangedHits >= 1,
+                        $"ClientCountChanged must fire on WS connect (count={liveEngine.Gateway.ClientCount}, hits={countChangedHits}).");
+                    Assert(liveVm.GatewayClientSummary.Contains("WS: 1"),
+                        $"GatewayClientSummary must live-update to WS: 1, got '{liveVm.GatewayClientSummary}'.");
+
+                    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+                }
+
+                for (int i = 0; i < 30 && liveEngine.Gateway.ClientCount > 0; i++)
+                {
+                    await Task.Delay(50);
+                }
+                Assert(liveEngine.Gateway.ClientCount == 0 && liveVm.GatewayClientSummary.Contains("WS: 0"),
+                    $"GatewayClientSummary must return to WS: 0 after disconnect, got '{liveVm.GatewayClientSummary}'.");
+            }
+            finally
+            {
+                liveEngine.Gateway.ClientCountChanged -= OnWsCount;
+            }
+        }
+
+        // 2. Isolated environment for Automation (#10), Settings/Gateway switch/Backdrops (#11), i18n & ThemeChanged (#16)
+        var tempData = Path.Combine(Path.GetTempPath(), "atc_t11_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempData);
+        try
+        {
+            var paths = new PortablePaths(AppContext.BaseDirectory, tempData, realPluginsDir, realLocalesDir);
+            await using var eng = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            await eng.StartAsync();
+            Assert(eng.Gateway.IsListening && eng.Gateway.ActualPort > 0, "Gateway must start listening when enabled by default.");
+
+            // Seed EcoFlow + LANGTU devices
+            var ecoPlugin = eng.Catalog.Plugins["ecoflow.delta3"];
+            var langtuPlugin = eng.Catalog.Plugins["langtu.l1"];
+            var now = DateTimeOffset.UtcNow;
+
+            var ecoDev = new LogicalDevice
+            {
+                LogicalDeviceId = "ecoflow.delta3:sn:T11ECO",
+                PluginId = "ecoflow.delta3",
+                DeviceProfileId = "delta3",
+                DisplayName = "EcoFlow DELTA 3",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Ble,
+                LastRefreshedUtc = now,
+                Capabilities = ecoPlugin.GetEffectiveCapabilities("delta3"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(ecoPlugin.GetEffectiveCapabilities("delta3")),
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    BatteryPercent = 18,
+                    Charging = false,
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["battery_percent"] = new() { Key = "battery_percent", Value = 18, Unit = "%", UpdatedAtUtc = now },
+                        ["charging"] = new() { Key = "charging", Value = false, UpdatedAtUtc = now },
+                    },
+                },
+            };
+            var langtuDev = new LogicalDevice
+            {
+                LogicalDeviceId = "langtu.l1:sn:T11LT",
+                PluginId = "langtu.l1",
+                DeviceProfileId = "l1_k600t",
+                DisplayName = "LANGTU-L1 (K600T)",
+                IsOnline = true,
+                Status = DeviceStatus.Online,
+                ActiveTransport = TransportKind.Wired,
+                LastRefreshedUtc = now,
+                Capabilities = langtuPlugin.GetEffectiveCapabilities("l1_k600t"),
+                Controls = PluginCatalog.BuildControlsFromCapabilities(langtuPlugin.GetEffectiveCapabilities("l1_k600t")),
+                LastTelemetry = new TelemetrySnapshot
+                {
+                    Metrics = new(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["brightness"] = new() { Key = "brightness", Value = 5, UpdatedAtUtc = now },
+                    },
+                },
+            };
+            eng.Database.UpsertLogicalDevice(ecoDev);
+            eng.Database.UpsertLogicalDevice(langtuDev);
+
+            await using var eng2 = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            await eng2.StartAsync();
+            var themeMgr = new ThemeManager("", eng2.Database);
+            themeMgr.ApplyTheme(ThemeManager.DarkThemeId, persist: false);
+            var loc = new LocalizationService(realLocalesDir, eng2.Database);
+            loc.SetLocale("zh_CN", persist: false);
+            using var vm = new MainViewModel(eng2, themeMgr, loc);
+
+            // --- #16: ThemeManager.ThemeChanged syncs MainViewModel.IsDarkTheme ---
+            Assert(vm.IsDarkTheme, "Initial IsDarkTheme must be true.");
+            themeMgr.ApplyTheme(ThemeManager.LightThemeId, persist: false);
+            Assert(!vm.IsDarkTheme, "ThemeManager.ThemeChanged must sync IsDarkTheme to false (Tray -> Settings sync).");
+            themeMgr.ApplyTheme(ThemeManager.DarkThemeId, persist: false);
+            Assert(vm.IsDarkTheme, "ThemeManager.ThemeChanged must sync IsDarkTheme back to true.");
+
+            // --- #10: Automation cascading device -> metric + control action + Edit rule preserving Id & resetting debounce ---
+            vm.NewRuleName = "低电量自动调暗键盘";
+            vm.NewRuleDeviceId = ecoDev.LogicalDeviceId;
+            var battOpt = vm.AutomationTriggerMetrics.FirstOrDefault(m => m.MetricKey == "battery_percent");
+            Assert(battOpt is not null && battOpt.FullDisplayLabel.StartsWith("EcoFlow DELTA 3:", StringComparison.Ordinal),
+                $"Metric dropdown must format as 'DeviceName:MetricName', got '{battOpt?.FullDisplayLabel}'.");
+            vm.NewRuleMetricKey = "battery_percent";
+            vm.NewRuleOperator = ComparisonOp.Lte;
+            vm.NewRuleThreshold = 25;
+            vm.NewRuleSustained = 0;
+            vm.NewRuleHysteresis = 5;
+            vm.NewRuleCooldownSec = 300;
+            vm.SelectedRulePreconditionId = "not_charging";
+            vm.SelectedRuleActionKind = ActionKind.SetDeviceControl;
+            vm.SelectedActionTargetDeviceId = langtuDev.LogicalDeviceId;
+            var brightCtrl = vm.AutomationActionControls.FirstOrDefault(c => c.ControlId == "brightness");
+            Assert(brightCtrl is not null && brightCtrl.Kind == ControlKind.Slider,
+                "Selecting LANGTU target device must load localized brightness control.");
+            vm.SelectedActionTargetControl = brightCtrl;
+            vm.ActionControlNumericValue = 1;
+            vm.SaveAutomationRule();
+
+            Assert(vm.AutomationRules.Count == 1, $"Expected 1 automation rule, got {vm.AutomationRules.Count}.");
+            var createdRule = vm.AutomationRules[0].Model;
+            string originalId = createdRule.Id;
+            Assert(createdRule.Conditions.Count == 1 && createdRule.Conditions[0].Field == "charging" && createdRule.Conditions[0].ExpectedValue == "false",
+                "Precondition 'not_charging' must serialize to charging=false.");
+            Assert(createdRule.Actions[0].Kind == ActionKind.SetDeviceControl &&
+                   createdRule.Actions[0].TargetDeviceId == langtuDev.LogicalDeviceId &&
+                   createdRule.Actions[0].ControlId == "brightness",
+                "SetDeviceControl action must target LANGTU brightness.");
+
+            // Trigger once to enter disarmed/cooldown state, then Edit rule -> verify Id preserved & debounce reset allows re-fire!
+            int execHits = 0;
+            eng2.Automation.ExecuteControlAsync = (_, _, _) => { execHits++; return Task.CompletedTask; };
+            await eng2.Automation.OnTelemetryUpdatedAsync(ecoDev, ecoDev.LastTelemetry!);
+            Assert(execHits == 1, $"First threshold match must fire once (got {execHits}).");
+            await eng2.Automation.OnTelemetryUpdatedAsync(ecoDev, ecoDev.LastTelemetry!);
+            Assert(execHits == 1, $"Second immediate evaluation must stay debounced (got {execHits}).");
+
+            // Edit rule via EditCommand -> update threshold & name -> Save -> state must reset!
+            vm.AutomationRules[0].EditCommand.Execute(null);
+            Assert(vm.IsEditingRule && vm.EditingRuleId == originalId, "EditCommand must enter edit mode with original rule Id.");
+            vm.NewRuleName = "低电量调暗键盘 (已修改)";
+            vm.NewRuleThreshold = 20;
+            vm.SaveAutomationRule();
+            Assert(!vm.IsEditingRule && vm.AutomationRules.Count == 1 && vm.AutomationRules[0].Id == originalId && vm.AutomationRules[0].Name == "低电量调暗键盘 (已修改)",
+                "Saving edited rule must preserve Id and update rule in-place.");
+
+            await eng2.Automation.OnTelemetryUpdatedAsync(ecoDev, ecoDev.LastTelemetry!);
+            Assert(execHits == 2, $"Editing and saving rule must reset runtime debounce state so rule re-evaluates immediately (got {execHits}).");
+
+            // Execution log local time check
+            var sampleRec = new AutomationExecutionRecord { ExecutedAtUtc = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero) };
+            Assert(sampleRec.LocalExecutedTimeText == sampleRec.ExecutedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                $"LocalExecutedTimeText must format local time, got '{sampleRec.LocalExecutedTimeText}'.");
+
+            // --- #11: Gateway master enable switch + Backdrop styles + Desktop settings persistence ---
+            await vm.SetGatewayEnabledAsync(false);
+            Assert(!vm.IsGatewayEnabled && !eng2.Gateway.IsListening && eng2.Gateway.ActualPort == 0,
+                "Disabling gateway switch must stop listening immediately.");
+            Assert(eng2.Database.GetSetting("ws_enabled") == "false", "ws_enabled=false must persist to SQLite.");
+            Assert(vm.GatewayClientSummary == loc["status.gateway_disabled"],
+                $"Disabled gateway summary mismatch: '{vm.GatewayClientSummary}'.");
+
+            // Cold-start new engine with ws_enabled=false -> must NOT bind a port on StartAsync!
+            await using (var engDisabled = new AtcEngine(paths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true))
+            {
+                await engDisabled.StartAsync();
+                Assert(!engDisabled.GatewayOptions.Enabled && !engDisabled.Gateway.IsListening && engDisabled.Gateway.ActualPort == 0,
+                    "Cold-started AtcEngine must stay un-bound when ws_enabled=false.");
+            }
+
+            // Re-enable gateway
+            await vm.SetGatewayEnabledAsync(true);
+            Assert(vm.IsGatewayEnabled && eng2.Gateway.IsListening && eng2.Gateway.ActualPort > 0,
+                "Re-enabling gateway must resume listening.");
+
+            // Backdrop styles & custom image persistence
+            vm.SelectedBackdropStyle = ThemeManager.BackdropCustomImage;
+            vm.BackgroundImagePath = @"C:\demo\wallpaper.png";
+            vm.BackgroundImageOpacity = 0.55;
+            vm.BackgroundOverlayDim = 0.30;
+            var reloadedTheme = new ThemeManager("", eng2.Database);
+            Assert(reloadedTheme.BackdropStyle == ThemeManager.BackdropCustomImage &&
+                   reloadedTheme.BackgroundImagePath == @"C:\demo\wallpaper.png" &&
+                   Math.Abs(reloadedTheme.BackgroundImageOpacity - 0.55) < 0.01 &&
+                   Math.Abs(reloadedTheme.BackgroundOverlayDim - 0.30) < 0.01,
+                "Custom background backdrop settings must persist and reload from SQLite.");
+
+            // Desktop preferences persistence + live poll interval update
+            vm.LaunchAtStartup = true;
+            vm.StartMinimizedToTray = true;
+            vm.SelectedCloseBehavior = "exit";
+            vm.SelectedPollIntervalSec = 10.0;
+            Assert(eng2.Database.GetSetting("launch_at_startup") == "true" &&
+                   eng2.Database.GetSetting("start_minimized_to_tray") == "true" &&
+                   eng2.Database.GetSetting("close_window_behavior") == "exit" &&
+                   Math.Abs(eng2.Broker.PollInterval.TotalSeconds - 10.0) < 0.01,
+                "Desktop settings must persist to SQLite and apply poll interval live.");
+
+            // --- #16: Full en_US localization check (zero residual Chinese on DeviceCard / Automation / Gateway) ---
+            vm.SelectedLocale = "en_US";
+            var ecoCard = vm.Devices.First(d => d.LogicalDeviceId == ecoDev.LogicalDeviceId);
+            static bool HasCjk(string s) => s.Any(ch => ch >= '\u4e00' && ch <= '\u9fff');
+            Assert(!HasCjk(ecoCard.BatterySummary) && !HasCjk(ecoCard.LastRefreshedText) && !HasCjk(ecoCard.RefreshButtonLabel),
+                $"DeviceCardViewModel must have zero CJK in en_US: batt='{ecoCard.BatterySummary}', ref='{ecoCard.LastRefreshedText}', btn='{ecoCard.RefreshButtonLabel}'.");
+            Assert(!HasCjk(vm.PluginCountSummary) && !HasCjk(vm.InstancesSummaryText) && !HasCjk(vm.GatewayClientSummary),
+                $"MainViewModel summaries must have zero CJK in en_US: plug='{vm.PluginCountSummary}', inst='{vm.InstancesSummaryText}', gw='{vm.GatewayClientSummary}'.");
+            Assert(!HasCjk(vm.AutomationOperatorOptions[0].DisplayName) && !HasCjk(vm.AutomationActionKindOptions[0].DisplayName),
+                "Automation builder dropdown options must localize cleanly in en_US.");
         }
         finally
         {

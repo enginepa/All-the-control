@@ -111,4 +111,7 @@ public sealed class AutomationExecutionRecord
     public string TriggerDeviceId { get; set; } = string.Empty;
     public string Summary { get; set; } = string.Empty;
     public DateTimeOffset ExecutedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    [JsonIgnore]
+    public string LocalExecutedTimeText => ExecutedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
 }

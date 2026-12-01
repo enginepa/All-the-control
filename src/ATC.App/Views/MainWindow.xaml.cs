@@ -1,6 +1,8 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ATC.App.Services;
 using ATC.App.ViewModels;
@@ -34,6 +36,7 @@ public partial class MainWindow : FluentWindow
 
         _vm.ThemeChangeRequested += OnThemeChangeRequested;
         _vm.PageNavigationRequested += OnPageNavigationRequested;
+        _themeManager.AppearanceChanged += OnAppearanceChanged;
         SourceInitialized += OnSourceInitialized;
         RootNavigation.Loaded += OnRootNavigationLoaded;
         Closed += OnWindowClosed;
@@ -61,7 +64,57 @@ public partial class MainWindow : FluentWindow
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        ThemeManager.ApplyWindowTitlebarTheme(this, _themeManager.IsDark);
+        ApplyCurrentAppearance();
+    }
+
+    private void OnAppearanceChanged()
+    {
+        Dispatcher.BeginInvoke(ApplyCurrentAppearance);
+    }
+
+    public void ApplyCurrentAppearance()
+    {
+        _themeManager.ApplyWindowBackdrop(this);
+
+        bool useCustomImg = string.Equals(_themeManager.BackdropStyle, ThemeManager.BackdropCustomImage, StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrWhiteSpace(_themeManager.BackgroundImagePath) &&
+                            File.Exists(_themeManager.BackgroundImagePath);
+
+        if (useCustomImg)
+        {
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(Path.GetFullPath(_themeManager.BackgroundImagePath), UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+
+                CustomBgImage.Source = bmp;
+                CustomBgImage.Opacity = _themeManager.BackgroundImageOpacity;
+                CustomBgImage.Visibility = Visibility.Visible;
+
+                byte alpha = (byte)Math.Round(Math.Clamp(_themeManager.BackgroundOverlayDim, 0.0, 0.9) * 255.0);
+                var scrimColor = _themeManager.IsDark
+                    ? System.Windows.Media.Color.FromArgb(alpha, 0x00, 0x00, 0x00)
+                    : System.Windows.Media.Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF);
+                CustomBgOverlay.Background = new SolidColorBrush(scrimColor);
+                CustomBgOverlay.Visibility = Visibility.Visible;
+            }
+            catch
+            {
+                CustomBgImage.Source = null;
+                CustomBgImage.Visibility = Visibility.Collapsed;
+                CustomBgOverlay.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            CustomBgImage.Source = null;
+            CustomBgImage.Visibility = Visibility.Collapsed;
+            CustomBgOverlay.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void OnRootNavigationLoaded(object sender, RoutedEventArgs e)
@@ -165,6 +218,7 @@ public partial class MainWindow : FluentWindow
         RootNavigation.ContentOverlay = null;
         _vm.ThemeChangeRequested -= OnThemeChangeRequested;
         _vm.PageNavigationRequested -= OnPageNavigationRequested;
+        _themeManager.AppearanceChanged -= OnAppearanceChanged;
         Closed -= OnWindowClosed;
     }
 }

@@ -96,6 +96,7 @@ internal static class UiCaptureRunner
         var tempDataDir = Path.Combine(Path.GetTempPath(), "atc_ui_capture_data_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tempDataDir);
 
+        DesktopPreferencesService.AllowRegistryWrites = false;
         Console.WriteLine($"=== UI CAPTURE & AUDIT START (out={outputDir}, tempData={tempDataDir}) ===");
 
         Exception? threadEx = null;
@@ -178,17 +179,21 @@ internal static class UiCaptureRunner
                     win.Show();
                     WaitAndPump(450);
 
-                    // 1. Devices page (Dark & Light)
+                    // 1. Devices page (Dark, Light, & English Dark)
                     win.NavigateTo("devices");
                     WaitAndPump(450);
-                    captures.Add(CaptureWindow(win, outputDir, "01_devices_dark.png", "MainWindow:devices", "dark", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "01_devices_dark.png", "MainWindow:devices(zh:dark)", "dark", vm));
 
                     vm.IsDarkTheme = false;
                     WaitAndPump(350);
-                    captures.Add(CaptureWindow(win, outputDir, "01_devices_light.png", "MainWindow:devices", "light", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "01_devices_light.png", "MainWindow:devices(zh:light)", "light", vm));
 
                     vm.IsDarkTheme = true;
+                    vm.SelectedLocale = "en_US";
                     WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "01_devices_en_dark.png", "MainWindow:devices(en:dark)", "dark", vm));
+                    vm.SelectedLocale = "zh_CN";
+                    WaitAndPump(300);
 
                     // 2. Control page - EcoFlow DELTA 3 (Plugin-managed tabs + outer collapsible telemetry drawer)
                     var ecoCard = vm.Devices.First(d => d.PluginId.Equals("ecoflow.delta3", StringComparison.OrdinalIgnoreCase));
@@ -285,25 +290,64 @@ internal static class UiCaptureRunner
                     captures.Add(CaptureWindow(win, outputDir, "03_catalog_plugin_dark.png", "MainWindow:catalog(plugin)", "dark", vm));
                     vm.CatalogGroupingMode = CatalogGroupingMode.ByBrand;
 
-                    // 4. Automation page (Dark)
+                    // 4. Automation page (Chinese Dark with Device Control action, Edit Mode Light, & English Dark)
+                    vm.NewRuleDeviceId = ecoCard.LogicalDeviceId;
+                    vm.NewRuleMetricKey = "battery_percent";
+                    vm.SelectedRulePreconditionId = "not_charging";
+                    vm.SelectedRuleActionKind = ActionKind.SetDeviceControl;
+                    vm.SelectedActionTargetDeviceId = langtuCard.LogicalDeviceId;
                     win.NavigateTo("automation");
                     WaitAndPump(450);
-                    captures.Add(CaptureWindow(win, outputDir, "04_automation_dark.png", "MainWindow:automation", "dark", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "04_automation_dark.png", "MainWindow:automation(zh:dark)", "dark", vm));
 
-                    // 5. Settings page (Dark, Scrolled Bottom Dark, & Light)
+                    if (vm.AutomationRules.Count > 0)
+                    {
+                        vm.AutomationRules[0].EditCommand.Execute(null);
+                    }
+                    vm.IsDarkTheme = false;
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "04_automation_edit_light.png", "MainWindow:automation(edit:light)", "light", vm));
+                    vm.CancelEditAutomationRuleCommand.Execute(null);
+                    vm.IsDarkTheme = true;
+                    vm.SelectedLocale = "en_US";
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "04_automation_en_dark.png", "MainWindow:automation(en:dark)", "dark", vm));
+                    vm.SelectedLocale = "zh_CN";
+                    WaitAndPump(300);
+
+                    // 5. Settings page (Top Dark, Custom Backdrop Dark, Bottom Dev Dark, Gateway Expanded Dark, Light, & English Dark)
                     win.NavigateTo("settings");
                     WaitAndPump(450);
-                    captures.Add(CaptureWindow(win, outputDir, "05_settings_dark.png", "MainWindow:settings", "dark", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_dark.png", "MainWindow:settings(zh:dark)", "dark", vm));
 
+                    vm.SelectedBackdropStyle = ThemeManager.BackdropCustomImage;
+                    WaitAndPump(300);
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_backdrop_dark.png", "MainWindow:settings(custom_backdrop)", "dark", vm));
+                    vm.SelectedBackdropStyle = ThemeManager.BackdropMica;
+                    WaitAndPump(250);
+
+                    vm.IsDeveloperMode = true;
+                    WaitAndPump(250);
                     ScrollFirstPageScrollViewerToBottom(win);
                     WaitAndPump(250);
-                    captures.Add(CaptureWindow(win, outputDir, "05_settings_dev_dark.png", "MainWindow:settings(dev)", "dark", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_dev_dark.png", "MainWindow:settings(dev:collapsed_gw)", "dark", vm));
+
+                    ExpandNamedCardExpander(win, "AdvancedGatewayExpander", true);
+                    WaitAndPump(250);
+                    ScrollFirstPageScrollViewerToBottom(win);
+                    WaitAndPump(250);
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_gateway_expanded_dark.png", "MainWindow:settings(gw_expanded)", "dark", vm));
+                    ExpandNamedCardExpander(win, "AdvancedGatewayExpander", false);
 
                     vm.IsDarkTheme = false;
                     WaitAndPump(350);
-                    captures.Add(CaptureWindow(win, outputDir, "05_settings_light.png", "MainWindow:settings", "light", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_light.png", "MainWindow:settings(zh:light)", "light", vm));
 
                     vm.IsDarkTheme = true;
+                    vm.SelectedLocale = "en_US";
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_en_dark.png", "MainWindow:settings(en:dark)", "dark", vm));
+                    vm.SelectedLocale = "zh_CN";
                     WaitAndPump(300);
 
                     // 8. Instances page opened from Settings -> Developer Diagnostics (Dark)
@@ -623,9 +667,11 @@ internal static class UiCaptureRunner
                 _ => Task.CompletedTask,
                 (_, _) => Task.CompletedTask,
                 (_, _) => Task.CompletedTask,
-                c => vm.SelectedDevice = c);
+                c => vm.SelectedDevice = c,
+                vm.L);
             vm.Devices.Add(card);
         }
+        vm.RefreshAutomationDeviceOptions();
         vm.SelectedDevice = vm.Devices[0];
 
         // Seed realistic custom device groups for DevicesPage tabs & card group badges
@@ -887,6 +933,22 @@ internal static class UiCaptureRunner
             }
         });
         found?.ScrollToBottom();
+    }
+
+    private static void ExpandNamedCardExpander(DependencyObject root, string name, bool isExpanded)
+    {
+        CardExpander? found = null;
+        TraverseVisualTree(root, (fe, _) =>
+        {
+            if (found is null && fe is CardExpander ce && string.Equals(ce.Name, name, StringComparison.Ordinal))
+            {
+                found = ce;
+            }
+        });
+        if (found is not null)
+        {
+            found.IsExpanded = isExpanded;
+        }
     }
 
     private static ThemeContrastInfo EvaluateThemeContrast(bool isDark, WpfColor surfaceColor)

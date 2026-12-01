@@ -43,6 +43,15 @@ public sealed class DeviceBroker : IDisposable
 
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
+    private volatile int _pollIntervalMs = 2500;
+
+    public TimeSpan PollInterval => TimeSpan.FromMilliseconds(_pollIntervalMs);
+
+    public void SetPollInterval(TimeSpan interval)
+    {
+        var clampedMs = (int)Math.Clamp(interval.TotalMilliseconds, 500, 60000);
+        _pollIntervalMs = clampedMs;
+    }
 
     public Func<LogicalDevice, PluginManifest, Task>? OnDeviceBecameActiveAsync { get; set; }
     public Func<LogicalDevice, string?, string?, Task>? OnDeviceTransportSwitchedAsync { get; set; }
@@ -151,14 +160,17 @@ public sealed class DeviceBroker : IDisposable
 
     public void StartBackgroundDiscovery(TimeSpan? pollInterval = null)
     {
+        if (pollInterval.HasValue)
+        {
+            SetPollInterval(pollInterval.Value);
+        }
         if (_pollTask is not null)
         {
             return;
         }
         _bleScanner.Start();
         _pollCts = new CancellationTokenSource();
-        var interval = pollInterval ?? TimeSpan.FromSeconds(2.5);
-        _pollTask = Task.Run(() => PollLoopAsync(interval, _pollCts.Token));
+        _pollTask = Task.Run(() => PollLoopAsync(_pollCts.Token));
     }
 
     public async Task StopBackgroundDiscoveryAsync()
@@ -181,7 +193,7 @@ public sealed class DeviceBroker : IDisposable
         _pollCts = null;
     }
 
-    private async Task PollLoopAsync(TimeSpan interval, CancellationToken ct)
+    private async Task PollLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -199,7 +211,7 @@ public sealed class DeviceBroker : IDisposable
             }
             try
             {
-                await Task.Delay(interval, ct).ConfigureAwait(false);
+                await Task.Delay(PollInterval, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

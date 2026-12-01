@@ -89,7 +89,5 @@ public sealed record CatalogGroupViewModel(
     string BadgeText,
     int TotalModelCount,
     int PluginCount,
-    List<CatalogPluginSectionViewModel> Plugins)
-{
-    public string DetailSummary => $"{PluginCount} 个插件 · {TotalModelCount} 款支持型号";
-}
+    List<CatalogPluginSectionViewModel> Plugins,
+    string DetailSummary);

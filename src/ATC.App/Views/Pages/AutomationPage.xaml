@@ -4,6 +4,10 @@
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       Title="Automation"
       Background="Transparent">
+  <Page.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+  </Page.Resources>
+
   <ScrollViewer Margin="24,18,24,20" VerticalScrollBarVisibility="Auto">
     <StackPanel>
       <TextBlock Text="{Binding L[automation.title], Mode=OneWay}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -12,11 +16,12 @@
                  Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                  Margin="0,4,0,16" />
 
+      <!-- One-click UPS Presets -->
       <ui:CardControl Icon="{ui:SymbolIcon BatteryCharge24}" Margin="0,0,0,12">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock Text="{Binding L[automation.ups_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding L[automation.ups_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Text="{Binding L[automation.ups_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
         </ui:CardControl.Header>
         <ui:Button Content="{Binding L[automation.ups_btn], Mode=OneWay}"
@@ -24,37 +29,256 @@
                    Command="{Binding AddUpsPresetsCommand}" />
       </ui:CardControl>
 
+      <!-- Intuitive Rule Builder & Editor -->
       <ui:CardExpander IsExpanded="True" Margin="0,0,0,14">
         <ui:CardExpander.Icon>
           <ui:SymbolIcon Symbol="Flash24" />
         </ui:CardExpander.Icon>
         <ui:CardExpander.Header>
           <StackPanel>
-            <TextBlock Text="{Binding L[automation.builder_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding L[automation.builder_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="{Binding AutomationBuilderHeaderTitle, Mode=OneWay}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Border CornerRadius="4"
+                      Padding="6,1"
+                      Margin="8,0,0,0"
+                      VerticalAlignment="Center"
+                      Background="#38F59E0B"
+                      BorderBrush="#D97706"
+                      BorderThickness="1"
+                      Visibility="{Binding IsEditingRule, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding L[automation.edit], Mode=OneWay}"
+                           FontSize="10"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+              </Border>
+            </StackPanel>
+            <TextBlock Text="{Binding L[automation.builder_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
           </StackPanel>
         </ui:CardExpander.Header>
 
-        <WrapPanel>
-          <ui:TextBox Width="170" PlaceholderText="Name" Text="{Binding NewRuleName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ui:TextBox Width="120" PlaceholderText="Device ID / *" Text="{Binding NewRuleDeviceId, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ui:TextBox Width="135" PlaceholderText="Metric key" Text="{Binding NewRuleMetricKey, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ComboBox Width="85" ItemsSource="{Binding ComparisonOperators}" SelectedItem="{Binding NewRuleOperator}" Margin="0,0,8,8" />
-          <ui:TextBox Width="70" PlaceholderText="Threshold" Text="{Binding NewRuleThreshold, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ui:TextBox Width="65" PlaceholderText="Sustained s" Text="{Binding NewRuleSustained, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ComboBox Width="120" ItemsSource="{Binding PowerActions}" SelectedItem="{Binding NewRulePowerAction}" Margin="0,0,8,8" />
-          <ui:TextBox Width="70" PlaceholderText="Countdown s" Text="{Binding NewRuleCountdownSec, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-          <ui:Button Content="{Binding L[automation.add_rule], Mode=OneWay}" Appearance="Primary" Command="{Binding AddCustomPowerRuleCommand}" Margin="0,0,0,8" />
-        </WrapPanel>
+        <StackPanel>
+          <!-- Row 1: Rule Name + Trigger Device -> Cascading Localized Metric -->
+          <WrapPanel Margin="0,0,0,10">
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_name], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ui:TextBox Width="220"
+                          PlaceholderText="{Binding L[automation.field_name_placeholder], Mode=OneWay}"
+                          Text="{Binding NewRuleName, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_trigger_device], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ComboBox Width="210"
+                        ItemsSource="{Binding AutomationTriggerDevices}"
+                        DisplayMemberPath="DisplayName"
+                        SelectedValuePath="DeviceId"
+                        SelectedValue="{Binding NewRuleDeviceId, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_trigger_metric], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ComboBox Width="340"
+                        ItemsSource="{Binding AutomationTriggerMetrics}"
+                        DisplayMemberPath="FullDisplayLabel"
+                        SelectedValuePath="MetricKey"
+                        SelectedValue="{Binding NewRuleMetricKey, Mode=TwoWay}" />
+            </StackPanel>
+          </WrapPanel>
+
+          <!-- Row 2: Comparison Operator + Threshold / Sustained / Hysteresis / Cooldown Steppers -->
+          <WrapPanel Margin="0,0,0,10">
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_operator], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ComboBox Width="155"
+                        ItemsSource="{Binding AutomationOperatorOptions}"
+                        DisplayMemberPath="DisplayName"
+                        SelectedValuePath="Operator"
+                        SelectedValue="{Binding NewRuleOperator, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_threshold], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ui:NumberBox Width="130"
+                            Value="{Binding NewRuleThreshold, Mode=TwoWay, TargetNullValue=0}"
+                            SmallChange="1"
+                            LargeChange="10"
+                            SpinButtonPlacementMode="Inline" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_sustained], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ui:NumberBox Width="125"
+                            Minimum="0"
+                            Maximum="3600"
+                            SmallChange="1"
+                            LargeChange="5"
+                            Value="{Binding NewRuleSustained, Mode=TwoWay, TargetNullValue=0}"
+                            SpinButtonPlacementMode="Inline" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_hysteresis], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ui:NumberBox Width="115"
+                            Minimum="0"
+                            Maximum="1000"
+                            SmallChange="1"
+                            LargeChange="5"
+                            Value="{Binding NewRuleHysteresis, Mode=TwoWay, TargetNullValue=0}"
+                            SpinButtonPlacementMode="Inline" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_cooldown], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ui:NumberBox Width="130"
+                            Minimum="0"
+                            Maximum="86400"
+                            SmallChange="10"
+                            LargeChange="60"
+                            Value="{Binding NewRuleCooldownSec, Mode=TwoWay, TargetNullValue=0}"
+                            SpinButtonPlacementMode="Inline" />
+            </StackPanel>
+          </WrapPanel>
+
+          <!-- Row 3: Optional Precondition + Action Kind -->
+          <WrapPanel Margin="0,0,0,10">
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_precondition], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ComboBox Width="320"
+                        ItemsSource="{Binding AutomationPreconditionOptions}"
+                        DisplayMemberPath="DisplayName"
+                        SelectedValuePath="Id"
+                        SelectedValue="{Binding SelectedRulePreconditionId, Mode=TwoWay}" />
+            </StackPanel>
+
+            <StackPanel Margin="0,0,12,8">
+              <TextBlock Text="{Binding L[automation.field_action_kind], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+              <ComboBox Width="210"
+                        ItemsSource="{Binding AutomationActionKindOptions}"
+                        DisplayMemberPath="DisplayName"
+                        SelectedValuePath="Kind"
+                        SelectedValue="{Binding SelectedRuleActionKind, Mode=TwoWay}" />
+            </StackPanel>
+          </WrapPanel>
+
+          <!-- Row 4A: Device Control Action Parameters -->
+          <Border CornerRadius="6"
+                  Padding="12,10"
+                  Margin="0,0,0,12"
+                  Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                  Visibility="{Binding IsControlActionSelected, Converter={StaticResource BoolToVis}}">
+            <WrapPanel>
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_target_device], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ComboBox Width="210"
+                          ItemsSource="{Binding AutomationActionDevices}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="DeviceId"
+                          SelectedValue="{Binding SelectedActionTargetDeviceId, Mode=TwoWay}" />
+              </StackPanel>
+
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_target_control], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ComboBox Width="230"
+                          ItemsSource="{Binding AutomationActionControls}"
+                          DisplayMemberPath="DisplayLabel"
+                          SelectedItem="{Binding SelectedActionTargetControl, Mode=TwoWay}" />
+              </StackPanel>
+
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_target_value], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:ToggleSwitch IsChecked="{Binding ActionControlBoolValue, Mode=TwoWay}"
+                                 OnContent="{Binding L[control.toggle_on], Mode=OneWay}"
+                                 OffContent="{Binding L[control.toggle_off], Mode=OneWay}"
+                                 Visibility="{Binding IsActionControlToggle, Converter={StaticResource BoolToVis}}" />
+                <ComboBox Width="170"
+                          ItemsSource="{Binding ActionControlOptions}"
+                          SelectedItem="{Binding ActionControlStringValue, Mode=TwoWay}"
+                          Visibility="{Binding IsActionControlSelect, Converter={StaticResource BoolToVis}}" />
+                <ui:NumberBox Width="150"
+                              Minimum="{Binding ActionControlMin}"
+                              Maximum="{Binding ActionControlMax}"
+                              SmallChange="{Binding ActionControlStep}"
+                              Value="{Binding ActionControlNumericValue, Mode=TwoWay, TargetNullValue=0}"
+                              SpinButtonPlacementMode="Inline"
+                              Visibility="{Binding IsActionControlSlider, Converter={StaticResource BoolToVis}}" />
+              </StackPanel>
+            </WrapPanel>
+          </Border>
+
+          <!-- Row 4B: Notification Action Parameters -->
+          <Border CornerRadius="6"
+                  Padding="12,10"
+                  Margin="0,0,0,12"
+                  Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                  Visibility="{Binding IsNotifyActionSelected, Converter={StaticResource BoolToVis}}">
+            <WrapPanel>
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_notify_title], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:TextBox Width="220" Text="{Binding NewRuleNotifyTitle, UpdateSourceTrigger=PropertyChanged}" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_notify_msg], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:TextBox Width="300" Text="{Binding NewRuleNotifyMessage, UpdateSourceTrigger=PropertyChanged}" />
+              </StackPanel>
+              <StackPanel VerticalAlignment="Bottom" Margin="0,0,12,6">
+                <ui:ToggleSwitch IsChecked="{Binding NewRulePlaySound, Mode=TwoWay}"
+                                 OnContent="{Binding L[automation.field_play_sound], Mode=OneWay}"
+                                 OffContent="{Binding L[automation.field_play_sound], Mode=OneWay}" />
+              </StackPanel>
+            </WrapPanel>
+          </Border>
+
+          <!-- Row 4C: System Power Protection Parameters -->
+          <Border CornerRadius="6"
+                  Padding="12,10"
+                  Margin="0,0,0,12"
+                  Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                  Visibility="{Binding IsPowerActionSelected, Converter={StaticResource BoolToVis}}">
+            <WrapPanel>
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_power_action], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ComboBox Width="160"
+                          ItemsSource="{Binding AutomationPowerActionOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedValuePath="Kind"
+                          SelectedValue="{Binding NewRulePowerAction, Mode=TwoWay}" />
+              </StackPanel>
+              <StackPanel Margin="0,0,12,4">
+                <TextBlock Text="{Binding L[automation.field_countdown], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
+                <ui:NumberBox Width="140"
+                              Minimum="5"
+                              Maximum="3600"
+                              SmallChange="5"
+                              LargeChange="30"
+                              Value="{Binding NewRuleCountdownSec, Mode=TwoWay, TargetNullValue=60}"
+                              SpinButtonPlacementMode="Inline" />
+              </StackPanel>
+            </WrapPanel>
+          </Border>
+
+          <!-- Row 5: Submit / Cancel Buttons -->
+          <StackPanel Orientation="Horizontal">
+            <ui:Button Content="{Binding AutomationBuilderSubmitLabel, Mode=OneWay}"
+                       Icon="{ui:SymbolIcon Save24}"
+                       Appearance="Primary"
+                       Command="{Binding AddCustomPowerRuleCommand}"
+                       Margin="0,0,10,0" />
+            <ui:Button Content="{Binding L[automation.cancel_edit], Mode=OneWay}"
+                       Appearance="Secondary"
+                       Command="{Binding CancelEditAutomationRuleCommand}"
+                       Visibility="{Binding IsEditingRule, Converter={StaticResource BoolToVis}}" />
+          </StackPanel>
+        </StackPanel>
       </ui:CardExpander>
 
+      <!-- Configured Rules List -->
       <TextBlock Text="{Binding L[automation.rules_list], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
       <ItemsControl ItemsSource="{Binding AutomationRules}" Margin="0,0,0,14">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
             <ui:CardControl Margin="0,0,0,8">
               <ui:CardControl.Header>
-                <StackPanel>
+                <StackPanel Margin="0,0,12,0">
                   <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                   <TextBlock Text="{Binding SummaryText}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                 </StackPanel>
@@ -63,16 +287,28 @@
                 <ui:ToggleSwitch IsChecked="{Binding Enabled, Mode=TwoWay}"
                                  OnContent="{Binding DataContext.L[control.toggle_on], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
                                  OffContent="{Binding DataContext.L[control.toggle_off], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                                 Margin="0,0,12,0" />
-                <ui:Button Content="{Binding DataContext.L[automation.test_trigger], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" Appearance="Secondary" Command="{Binding TestTriggerCommand}" Margin="0,0,8,0" />
-                <ui:Button Content="{Binding DataContext.L[automation.delete], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}" Icon="{ui:SymbolIcon Delete24}" Appearance="Danger" Command="{Binding DeleteCommand}" />
+                                 Margin="0,0,10,0" />
+                <ui:Button Content="{Binding DataContext.L[automation.edit], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                           Icon="{ui:SymbolIcon Edit24}"
+                           Appearance="Secondary"
+                           Command="{Binding EditCommand}"
+                           Margin="0,0,8,0" />
+                <ui:Button Content="{Binding DataContext.L[automation.test_trigger], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                           Appearance="Secondary"
+                           Command="{Binding TestTriggerCommand}"
+                           Margin="0,0,8,0" />
+                <ui:Button Content="{Binding DataContext.L[automation.delete], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                           Icon="{ui:SymbolIcon Delete24}"
+                           Appearance="Danger"
+                           Command="{Binding DeleteCommand}" />
               </StackPanel>
             </ui:CardControl>
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
 
-      <ui:CardExpander IsExpanded="False">
+      <!-- Recent Execution Logs (Local Time) -->
+      <ui:CardExpander IsExpanded="True">
         <ui:CardExpander.Icon>
           <ui:SymbolIcon Symbol="History24" />
         </ui:CardExpander.Icon>
@@ -84,8 +320,16 @@
             <DataTemplate>
               <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="4,6">
                 <DockPanel>
-                  <TextBlock DockPanel.Dock="Right" Text="{Binding ExecutedAtUtc}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                  <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                  <TextBlock DockPanel.Dock="Right"
+                             Text="{Binding LocalExecutedTimeText}"
+                             FontSize="11"
+                             FontFamily="Consolas"
+                             Margin="12,0,0,0"
+                             Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                  <TextBlock Text="{Binding Summary}"
+                             FontSize="12"
+                             TextWrapping="Wrap"
+                             Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                 </DockPanel>
               </Border>
             </DataTemplate>

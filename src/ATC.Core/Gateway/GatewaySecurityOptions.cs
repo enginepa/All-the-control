@@ -7,6 +7,7 @@ namespace ATC.Core.Gateway;
 /// </summary>
 public sealed class GatewaySecurityOptions
 {
+    public bool Enabled { get; set; } = true;
     public string BindAddress { get; set; } = "127.0.0.1"; // "127.0.0.1" or "0.0.0.0"
     public int Port { get; set; } = 17650;
     public bool AllowLoopbackWithoutToken { get; set; } = false;

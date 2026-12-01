@@ -66,7 +66,12 @@ public partial class App : System.Windows.Application
         };
         _engine.PowerCountdownChanged += OnPowerCountdownChanged;
 
-        bool startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+        bool startMinimizedSetting = string.Equals(
+            _engine.Database.GetSetting("start_minimized_to_tray"),
+            "true",
+            StringComparison.OrdinalIgnoreCase);
+        bool startMinimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase)) ||
+                              (startMinimizedSetting && _tray.IsRegistered);
         if (!startMinimized)
         {
             _tray.ShowOrCreateMainWindow();

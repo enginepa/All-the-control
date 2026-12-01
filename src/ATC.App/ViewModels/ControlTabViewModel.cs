@@ -42,9 +42,7 @@ public sealed class ControlTabViewModel : ObservableObject
         ? Host.IsRawConfigDirty
         : (IsControlsOrLighting && DirtyControlCount > 0);
 
-    public string UnsavedBannerText => Host.L.CurrentLocale == "en_US"
-        ? $"{DirtyControlCount} unsaved change(s) — passive telemetry will not overwrite edited controls until Applied or Refreshed."
-        : $"当前有 {DirtyControlCount} 项未保存修改（编辑期间已自动暂停被动遥测覆盖，点击「应用」或「立即刷新」后同步）";
+    public string UnsavedBannerText => Host.L.Format("control.unsaved_banner_fmt", ("count", DirtyControlCount));
 
     public ControlTabViewModel(
         string id,
