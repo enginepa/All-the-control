@@ -77,6 +77,15 @@ internal static class Program
             return await RunRealHardwareProbeAsync();
         }
 
+        int captureIdx = Array.FindIndex(args, a => a.Equals("--capture-ui", StringComparison.OrdinalIgnoreCase));
+        if (captureIdx >= 0)
+        {
+            string? outDir = (captureIdx + 1 < args.Length && !args[captureIdx + 1].StartsWith('-'))
+                ? args[captureIdx + 1]
+                : null;
+            return UiCaptureRunner.Run(outDir, FindRealPluginsDirectory(), FindRealLocalesDirectory());
+        }
+
         try { File.Delete(LogPath); } catch { }
         Log("ENTER_MAIN");
 
