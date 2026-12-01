@@ -27,11 +27,15 @@ public partial class App : System.Windows.Application
         _singleInstance = SingleInstanceMutex.TryAcquire(paths.BaseDirectory);
         if (!_singleInstance.Acquired)
         {
-            System.Windows.MessageBox.Show(
-                "All The Control (ATC) 已在运行中，请查看系统托盘图标。",
-                "ATC 单实例保护",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            bool signalled = _singleInstance.SignalExistingInstance();
+            if (!signalled)
+            {
+                System.Windows.MessageBox.Show(
+                    "All The Control (ATC) 已在运行中，请查看系统托盘图标。",
+                    "ATC 单实例保护",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
             Shutdown(0);
             return;
         }
@@ -45,6 +49,7 @@ public partial class App : System.Windows.Application
         _localization = new LocalizationService(paths.LocalesDirectory, _engine.Database);
 
         _tray = new TrayService(_engine, _themeManager, _localization, () => _ = ShutdownAppAsync(), paths.LogsDirectory);
+        _singleInstance.StartWakeListener(() => Dispatcher.BeginInvoke(() => _tray?.ShowOrCreateMainWindow()));
 
         _engine.AutomationNotificationRaised += note =>
         {

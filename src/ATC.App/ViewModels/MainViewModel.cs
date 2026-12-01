@@ -65,6 +65,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _debugCapability = "stateful_switch";
     private string _debugPayloadJson = "{\n  \n}";
     private string _debugResponseJson = string.Empty;
+    private string _trayStatusSummary = string.Empty;
 
     public LocalizationService L { get; }
     public IReadOnlyList<LocaleDescriptor> AvailableLocales => L.AvailableLocales;
@@ -148,6 +149,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string DebugCapability { get => _debugCapability; set => SetField(ref _debugCapability, value); }
     public string DebugPayloadJson { get => _debugPayloadJson; set => SetField(ref _debugPayloadJson, value); }
     public string DebugResponseJson { get => _debugResponseJson; private set => SetField(ref _debugResponseJson, value); }
+    public string TrayStatusSummary { get => _trayStatusSummary; private set => SetField(ref _trayStatusSummary, value); }
 
     public string PluginCountSummary => L.CurrentLocale == "en_US"
         ? $"{_engine.Catalog.Plugins.Count} .NET Plugins · {SupportedDevices.Count} Models"
@@ -255,6 +257,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand UnignoreEndpointCommand { get; }
     public RelayCommand ToggleThemeCommand { get; }
     public RelayCommand ExitAppCommand { get; }
+    public RelayCommand RebuildTrayCommand { get; }
 
     public RelayCommand AddKeymapBindingCommand { get; }
     public RelayCommand ResetKeymapPresetCommand { get; }
@@ -270,13 +273,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         AtcEngine engine,
         ThemeManager themeManager,
         LocalizationService? localization = null,
-        Action? exitApplication = null)
+        Action? exitApplication = null,
+        Func<string>? rebuildTrayAction = null,
+        Func<string>? getTrayStatus = null)
     {
         _engine = engine;
         _themeManager = themeManager;
         L = localization ?? new LocalizationService(engine.Paths.LocalesDirectory, engine.Database);
         _isDarkTheme = themeManager.IsDark;
         _statusMessage = L["app.status_ready"];
+        _trayStatusSummary = getTrayStatus?.Invoke() ?? "Tray ready";
 
         _gatewayBindAddress = engine.GatewayOptions.BindAddress;
         _gatewayPort = engine.Gateway.ActualPort > 0 ? engine.Gateway.ActualPort : engine.GatewayOptions.Port;
@@ -344,6 +350,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ExitAppCommand = new RelayCommand(
             () => exitApplication?.Invoke(),
             () => exitApplication is not null);
+        RebuildTrayCommand = new RelayCommand(
+            () =>
+            {
+                if (rebuildTrayAction is null) return;
+                TrayStatusSummary = rebuildTrayAction();
+                StatusMessage = $"托盘诊断结果: {TrayStatusSummary}";
+            },
+            () => rebuildTrayAction is not null);
 
         AddKeymapBindingCommand = new RelayCommand(AddKeymapBindingRow);
         ResetKeymapPresetCommand = new RelayCommand(LoadKeymapPresetsForSelected);

@@ -369,13 +369,35 @@ internal static class Program
                     Assert(vm.SupportedDevices.Count >= 13, $"Expected >=13 supported models, found {vm.SupportedDevices.Count}");
                     Assert(vm.L["nav.devices"] == "设备总览", "Default locale zh_CN nav.devices mismatch.");
 
-                    // WinForms NotifyIcon + embedded Assets/atc.ico verification (clean lifecycle without Explorer)
+                    // Native Shell_NotifyIconW v4 + NIF_GUID + embedded DIB/PNG Assets/atc.ico verification
                     var tmpTrayLog = Path.Combine(tempDataDir, "logs");
                     using (var tray = new TrayService(eng, themeMgr, loc, () => { }, tmpTrayLog))
                     {
                         tray.ShowBalloon("ATC Test", "Tray test balloon");
-                        Log($"TrayService registration: IconLoaded={tray.IconLoaded}, IsRegistered={tray.IsRegistered}, LastError={tray.LastError ?? "none"}");
+                        var diag = tray.RebuildAndTestTray();
+                        Log($"TrayService registration: {diag}");
                         Assert(tray.IconLoaded, "TrayService failed to load embedded Assets/atc.ico icon.");
+                        Assert(tray.IconSource == "embedded", $"TrayService expected embedded DIB/PNG icon source, got '{tray.IconSource}'.");
+                        Assert(tray.TrayGuid != Guid.Empty, "TrayService deterministic NIF_GUID must not be empty.");
+                        Assert(!string.IsNullOrWhiteSpace(diag), "TrayService diagnostic summary must not be empty.");
+                    }
+
+                    // Single-instance secondary launch wake event verification (cross-thread since Win32 Mutex is re-entrant per thread)
+                    var wakeKey = "atc_wake_test_" + Guid.NewGuid().ToString("N");
+                    using (var primaryLock = ATC.Core.Security.SingleInstanceMutex.TryAcquire(wakeKey))
+                    {
+                        Assert(primaryLock.Acquired, "Primary SingleInstanceMutex must acquire.");
+                        using var wokeSignal = new ManualResetEventSlim(false);
+                        primaryLock.StartWakeListener(() => wokeSignal.Set());
+
+                        var secondaryOk = Task.Run(() =>
+                        {
+                            using var secondaryLock = ATC.Core.Security.SingleInstanceMutex.TryAcquire(wakeKey);
+                            return !secondaryLock.Acquired && secondaryLock.SignalExistingInstance();
+                        }).GetAwaiter().GetResult();
+
+                        Assert(secondaryOk, "Secondary SingleInstanceMutex must fail to acquire and signal primary.");
+                        Assert(wokeSignal.Wait(TimeSpan.FromSeconds(2)), "Primary wake listener must fire when secondary instance launches.");
                     }
 
                     // Test keymap/macro payload builder for LANGTU & INPHIC

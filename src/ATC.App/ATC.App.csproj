@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\atc.ico" />
+    <EmbeddedResource Include="Assets\atc.ico" LogicalName="ATC.App.Assets.atc.ico" />
   </ItemGroup>
 
   <ItemGroup>

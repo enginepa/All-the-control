@@ -1,5 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -12,18 +14,127 @@ using WinForms = System.Windows.Forms;
 namespace ATC.App.Services;
 
 /// <summary>
-/// Windows 11 system tray service backed by WinForms NotifyIcon + ContextMenuStrip
-/// and a multi-resolution embedded icon resource (Assets/atc.ico). Rebuilds the MainWindow
-/// on demand from the UI dispatcher and tears down window visuals cleanly on close.
+/// Windows 11 native Shell_NotifyIconW tray service using NOTIFYICON_VERSION_4,
+/// deterministic per-path NIF_GUID, NIF_SHOWTIP, standard multi-frame DIB/PNG icon (Assets/atc.ico),
+/// Win32 NativeWindow message sink (TaskbarCreated auto-recovery), and WinUI-themed ContextMenuStrip.
 /// </summary>
 public sealed class TrayService : IDisposable
 {
+    private const int WmNull = 0x0000;
+    private const int WmApp = 0x8000;
+    private const int WmTrayCallback = WmApp + 0x101;
+    private const int WmLButtonUp = 0x0202;
+    private const int WmLButtonDblClk = 0x0203;
+    private const int WmRButtonUp = 0x0205;
+    private const int WmContextMenu = 0x007B;
+    private const int NinSelect = 0x0400;
+    private const int NinKeySelect = 0x0401;
+
+    private const uint NimAdd = 0x00000000;
+    private const uint NimModify = 0x00000001;
+    private const uint NimDelete = 0x00000002;
+    private const uint NimSetVersion = 0x00000004;
+
+    private const uint NotifyIconVersion4 = 4;
+
+    private const uint NifMessage = 0x00000001;
+    private const uint NifIcon = 0x00000002;
+    private const uint NifTip = 0x00000004;
+    private const uint NifInfo = 0x00000010;
+    private const uint NifGuid = 0x00000020;
+    private const uint NifShowTip = 0x00000080;
+
+    private const uint NiifInfo = 0x00000001;
+    private const uint NiifWarning = 0x00000002;
+
+    private const int SmCxSmIcon = 49;
+    private const int SmCySmIcon = 50;
+    private const int SwRestore = 9;
+    private const uint TrayIconId = 1001;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconDataW
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Shell_NotifyIconW(uint dwMessage, ref NotifyIconDataW lpData);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint RegisterWindowMessageW(string lpString);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    private sealed class TrayMessageWindow : WinForms.NativeWindow, IDisposable
+    {
+        private readonly Func<WinForms.Message, bool> _handler;
+        private bool _disposed;
+
+        public TrayMessageWindow(Func<WinForms.Message, bool> handler)
+        {
+            _handler = handler;
+            CreateHandle(new WinForms.CreateParams
+            {
+                Caption = "ATC_TrayMessageWindow",
+                Style = unchecked((int)0x80000000), // WS_POPUP (hidden)
+                ExStyle = 0x00000080,               // WS_EX_TOOLWINDOW (no Alt-Tab)
+            });
+        }
+
+        protected override void WndProc(ref WinForms.Message m)
+        {
+            if (!_disposed && _handler(m))
+            {
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (Handle != IntPtr.Zero)
+            {
+                DestroyHandle();
+            }
+        }
+    }
 
     private readonly AtcEngine _engine;
     private readonly ThemeManager _themeManager;
@@ -31,12 +142,15 @@ public sealed class TrayService : IDisposable
     private readonly Action _exitApplication;
     private readonly string? _logsDirectory;
 
-    private readonly Drawing.Icon _trayIcon;
-    private readonly bool _ownsIcon;
+    private readonly TrayMessageWindow _msgWindow;
+    private readonly uint _taskbarCreatedMsg;
+    private readonly Guid _trayGuid;
     private readonly WinForms.ContextMenuStrip _contextMenu;
-    private readonly WinForms.NotifyIcon _notifyIcon;
     private readonly Drawing.Font _regularMenuFont;
     private readonly Drawing.Font _boldMenuFont;
+
+    private Drawing.Icon _trayIcon;
+    private bool _ownsIcon;
     private DispatcherTimer? _retryTimer;
     private int _retryAttempts;
 
@@ -47,7 +161,11 @@ public sealed class TrayService : IDisposable
     private bool _disposed;
 
     public bool IconLoaded { get; private set; }
+    public string IconSource { get; private set; } = "unknown";
     public bool IsRegistered { get; private set; }
+    public bool UsedGuid { get; private set; }
+    public bool IsVersion4 { get; private set; }
+    public Guid TrayGuid => _trayGuid;
     public string? LastError { get; private set; }
 
     public TrayService(
@@ -63,8 +181,13 @@ public sealed class TrayService : IDisposable
         _exitApplication = exitApplication;
         _logsDirectory = logsDirectory;
 
-        (_trayIcon, _ownsIcon, bool loadedCustom) = LoadTrayIcon();
+        _trayGuid = ComputeDeterministicTrayGuid();
+        _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
+        _msgWindow = new TrayMessageWindow(HandleWindowMessage);
+
+        (_trayIcon, _ownsIcon, bool loadedCustom, string iconSource) = LoadTrayIcon();
         IconLoaded = loadedCustom;
+        IconSource = iconSource;
 
         _regularMenuFont = new Drawing.Font("Segoe UI", 9.5f, Drawing.FontStyle.Regular);
         _boldMenuFont = new Drawing.Font("Segoe UI", 9.5f, Drawing.FontStyle.Bold);
@@ -79,15 +202,6 @@ public sealed class TrayService : IDisposable
         _contextMenu.Opening += OnContextMenuOpening;
         RebuildContextMenu();
 
-        _notifyIcon = new WinForms.NotifyIcon
-        {
-            Text = "All The Control (ATC)",
-            Icon = _trayIcon,
-            ContextMenuStrip = _contextMenu,
-        };
-        _notifyIcon.MouseClick += OnNotifyIconMouseClick;
-        _notifyIcon.MouseDoubleClick += OnNotifyIconMouseDoubleClick;
-
         RegisterTrayIcon("init");
 
         if (!IsRegistered && FindWindowW("Shell_TrayWnd", null) != IntPtr.Zero)
@@ -98,24 +212,165 @@ public sealed class TrayService : IDisposable
         _localization.LocaleChanged += OnLocaleChanged;
     }
 
+    public string GetDiagnosticSummary()
+    {
+        var iconDim = $"{_trayIcon.Width}x{_trayIcon.Height}";
+        var status = IsRegistered ? "Registered" : "NotRegistered";
+        var mode = UsedGuid ? $"GUID:{_trayGuid:D}" : $"uID:{TrayIconId}";
+        var v4 = IsVersion4 ? "v4" : "legacy";
+        var err = string.IsNullOrWhiteSpace(LastError) ? "none" : LastError;
+        return $"{status} ({v4}, {mode}, Icon={iconDim}/{IconSource}, Custom={IconLoaded}, Err={err})";
+    }
+
+    /// <summary>
+    /// Deletes any stale taskbar icon entry, reloads the DIB/PNG icon resource,
+    /// re-registers with NIF_GUID + NOTIFYICON_VERSION_4, and triggers a test notification.
+    /// </summary>
+    public string RebuildAndTestTray()
+    {
+        if (_disposed) return "Disposed";
+
+        var oldIcon = _trayIcon;
+        var oldOwns = _ownsIcon;
+
+        (_trayIcon, _ownsIcon, bool loadedCustom, string iconSource) = LoadTrayIcon();
+        IconLoaded = loadedCustom;
+        IconSource = iconSource;
+
+        if (oldOwns && !ReferenceEquals(oldIcon, _trayIcon))
+        {
+            oldIcon.Dispose();
+        }
+
+        RegisterTrayIcon("manual_rebuild");
+        if (IsRegistered)
+        {
+            ShowBalloon(
+                "All The Control (ATC)",
+                _localization.CurrentLocale == "en_US"
+                    ? "System tray icon rebuilt. Click to open console or right-click for menu."
+                    : "托盘图标已重建，点击可唤起主窗口，右键可打开菜单（若未外显请检查 Win11 右下角 ^ 溢出区）。",
+                isWarning: false);
+        }
+
+        return GetDiagnosticSummary();
+    }
+
     private void RegisterTrayIcon(string phase)
     {
         if (_disposed) return;
+
         IntPtr trayWnd = FindWindowW("Shell_TrayWnd", null);
-        try
+
+        // Clean any stale registration left by a force-terminated previous process.
+        DeleteTrayIconInternal(useGuid: true);
+        DeleteTrayIconInternal(useGuid: false);
+
+        var nid = CreateBaseNotifyIconData(useGuid: true);
+        nid.uFlags = NifMessage | NifIcon | NifTip | NifGuid | NifShowTip;
+        nid.uCallbackMessage = WmTrayCallback;
+        nid.hIcon = _trayIcon.Handle;
+        nid.szTip = "All The Control (ATC)";
+
+        bool ok = Shell_NotifyIconW(NimAdd, ref nid);
+        int guidErr = ok ? 0 : Marshal.GetLastWin32Error();
+        bool usedGuid = ok;
+
+        // Fallback without NIF_GUID if Windows 11 rejects GUID due to path binding conflict
+        if (!ok)
         {
-            _notifyIcon.Visible = true;
-            IsRegistered = _notifyIcon.Visible;
-            LastError = IsRegistered ? null : "NotifyIcon.Visible remained false.";
+            var fallbackNid = CreateBaseNotifyIconData(useGuid: false);
+            fallbackNid.uFlags = NifMessage | NifIcon | NifTip | NifShowTip;
+            fallbackNid.uCallbackMessage = WmTrayCallback;
+            fallbackNid.hIcon = _trayIcon.Handle;
+            fallbackNid.szTip = "All The Control (ATC)";
+
+            ok = Shell_NotifyIconW(NimAdd, ref fallbackNid);
+            usedGuid = false;
+            if (!ok)
+            {
+                int fallbackErr = Marshal.GetLastWin32Error();
+                LastError = $"NIM_ADD failed (guidErr={guidErr}, fallbackErr={fallbackErr})";
+            }
+            else
+            {
+                LastError = null;
+            }
         }
-        catch (Exception ex)
+        else
         {
-            IsRegistered = false;
-            LastError = ex.Message;
+            LastError = null;
+        }
+
+        IsRegistered = ok;
+        UsedGuid = usedGuid;
+        IsVersion4 = false;
+
+        if (ok)
+        {
+            var verNid = CreateBaseNotifyIconData(useGuid: usedGuid);
+            verNid.uFlags = usedGuid ? NifGuid : 0;
+            verNid.uTimeoutOrVersion = NotifyIconVersion4;
+            IsVersion4 = Shell_NotifyIconW(NimSetVersion, ref verNid);
         }
 
         WriteDiagnosticLog(
-            $"Tray[{phase}] IconLoaded={IconLoaded} IsRegistered={IsRegistered} Shell_TrayWnd=0x{trayWnd.ToInt64():X} LastError={LastError ?? "none"}");
+            $"Tray[{phase}] IconLoaded={IconLoaded}({_trayIcon.Width}x{_trayIcon.Height}) " +
+            $"IsRegistered={IsRegistered} UsedGuid={UsedGuid} Version4={IsVersion4} " +
+            $"Guid={_trayGuid:D} Shell_TrayWnd=0x{trayWnd.ToInt64():X} LastError={LastError ?? "none"}");
+    }
+
+    private void DeleteTrayIconInternal(bool useGuid)
+    {
+        try
+        {
+            var nid = CreateBaseNotifyIconData(useGuid);
+            if (useGuid) nid.uFlags = NifGuid;
+            Shell_NotifyIconW(NimDelete, ref nid);
+        }
+        catch { }
+    }
+
+    private NotifyIconDataW CreateBaseNotifyIconData(bool useGuid) => new()
+    {
+        cbSize = (uint)Marshal.SizeOf<NotifyIconDataW>(),
+        hWnd = _msgWindow.Handle,
+        uID = TrayIconId,
+        guidItem = useGuid ? _trayGuid : Guid.Empty,
+        szTip = string.Empty,
+        szInfo = string.Empty,
+        szInfoTitle = string.Empty,
+    };
+
+    private bool HandleWindowMessage(WinForms.Message m)
+    {
+        if (_disposed) return false;
+
+        if (_taskbarCreatedMsg != 0 && (uint)m.Msg == _taskbarCreatedMsg)
+        {
+            RegisterTrayIcon("taskbar_recreated");
+            return true;
+        }
+
+        if (m.Msg == WmTrayCallback)
+        {
+            long raw = m.LParam.ToInt64();
+            int evt = unchecked((int)(raw & 0xFFFF));
+
+            if (evt is NinSelect or NinKeySelect or WmLButtonUp or WmLButtonDblClk)
+            {
+                RequestShowFromTray();
+                return true;
+            }
+
+            if (evt is WmContextMenu or WmRButtonUp)
+            {
+                ShowTrayContextMenu();
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void StartRetryRegistrationTimer()
@@ -142,24 +397,21 @@ public sealed class TrayService : IDisposable
         _retryTimer.Start();
     }
 
-    private void OnNotifyIconMouseClick(object? sender, WinForms.MouseEventArgs e)
-    {
-        if (_disposed || e.Button != WinForms.MouseButtons.Left) return;
-        RequestShowFromTray();
-    }
-
-    private void OnNotifyIconMouseDoubleClick(object? sender, WinForms.MouseEventArgs e)
-    {
-        if (_disposed || e.Button != WinForms.MouseButtons.Left) return;
-        RequestShowFromTray();
-    }
-
     private void RequestShowFromTray()
     {
         var now = DateTime.UtcNow;
         if ((now - _lastActivateUtc).TotalMilliseconds < 350) return;
         _lastActivateUtc = now;
         DispatchOnUi(ShowOrCreateMainWindow);
+    }
+
+    private void ShowTrayContextMenu()
+    {
+        if (_disposed) return;
+        RebuildContextMenu();
+        SetForegroundWindow(_msgWindow.Handle);
+        _contextMenu.Show(WinForms.Cursor.Position);
+        PostMessageW(_msgWindow.Handle, WmNull, IntPtr.Zero, IntPtr.Zero);
     }
 
     private void OnContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -282,7 +534,13 @@ public sealed class TrayService : IDisposable
 
         if (_window is null)
         {
-            _viewModel = new MainViewModel(_engine, _themeManager, _localization, _exitApplication);
+            _viewModel = new MainViewModel(
+                _engine,
+                _themeManager,
+                _localization,
+                _exitApplication,
+                RebuildAndTestTray,
+                GetDiagnosticSummary);
             _window = new MainWindow(_viewModel, _themeManager);
             _window.Closed += OnMainWindowClosed;
             _themeManager.ApplyTheme(_themeManager.ActiveThemeId, _window, persist: false);
@@ -294,11 +552,16 @@ public sealed class TrayService : IDisposable
         }
 
         _window.Show();
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            ShowWindow(hwnd, SwRestore);
+        }
+
         _window.Topmost = true;
         _window.Topmost = false;
         _window.Activate();
 
-        var hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd != IntPtr.Zero)
         {
             SetForegroundWindow(hwnd);
@@ -313,11 +576,12 @@ public sealed class TrayService : IDisposable
             if (_disposed || !IsRegistered) return;
             try
             {
-                _notifyIcon.ShowBalloonTip(
-                    3000,
-                    string.IsNullOrEmpty(title) ? "All The Control (ATC)" : title,
-                    message ?? string.Empty,
-                    isWarning ? WinForms.ToolTipIcon.Warning : WinForms.ToolTipIcon.Info);
+                var nid = CreateBaseNotifyIconData(UsedGuid);
+                nid.uFlags = NifInfo | (UsedGuid ? NifGuid : 0);
+                nid.szInfoTitle = Truncate(string.IsNullOrEmpty(title) ? "All The Control (ATC)" : title, 63);
+                nid.szInfo = Truncate(message ?? string.Empty, 255);
+                nid.dwInfoFlags = isWarning ? NiifWarning : NiifInfo;
+                Shell_NotifyIconW(NimModify, ref nid);
             }
             catch { }
         });
@@ -363,23 +627,17 @@ public sealed class TrayService : IDisposable
         _viewModel?.Dispose();
         _viewModel = null;
 
-        _notifyIcon.MouseClick -= OnNotifyIconMouseClick;
-        _notifyIcon.MouseDoubleClick -= OnNotifyIconMouseDoubleClick;
-        _contextMenu.Opening -= OnContextMenuOpening;
-
-        try
+        if (IsRegistered)
         {
-            _notifyIcon.Visible = false;
-            _notifyIcon.ContextMenuStrip = null;
-            _notifyIcon.Icon = null;
+            DeleteTrayIconInternal(UsedGuid);
+            IsRegistered = false;
         }
-        catch { }
 
-        IsRegistered = false;
-        _notifyIcon.Dispose();
+        _contextMenu.Opening -= OnContextMenuOpening;
         _contextMenu.Dispose();
         _regularMenuFont.Dispose();
         _boldMenuFont.Dispose();
+        _msgWindow.Dispose();
 
         if (_ownsIcon)
         {
@@ -387,8 +645,38 @@ public sealed class TrayService : IDisposable
         }
     }
 
-    private static (Drawing.Icon Icon, bool Owns, bool LoadedCustom) LoadTrayIcon()
+    private static Guid ComputeDeterministicTrayGuid()
     {
+        var identity = Environment.ProcessPath ?? AppContext.BaseDirectory;
+        try
+        {
+            identity = Path.GetFullPath(identity).ToLowerInvariant();
+        }
+        catch { }
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes("ATC.TrayIcon.v4|" + identity));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+
+    private static (Drawing.Icon Icon, bool Owns, bool LoadedCustom, string Source) LoadTrayIcon()
+    {
+        int targetW = Math.Max(16, GetSystemMetrics(SmCxSmIcon));
+        int targetH = Math.Max(16, GetSystemMetrics(SmCySmIcon));
+        var targetSize = new Drawing.Size(targetW, targetH);
+
+        try
+        {
+            using var embeddedStream = typeof(TrayService).Assembly.GetManifestResourceStream("ATC.App.Assets.atc.ico");
+            if (embeddedStream is not null)
+            {
+                using var ms = new MemoryStream();
+                embeddedStream.CopyTo(ms);
+                ms.Position = 0;
+                return (new Drawing.Icon(ms, targetSize), true, true, "embedded");
+            }
+        }
+        catch { }
+
         foreach (var uriString in new[]
         {
             "pack://application:,,,/ATC.App;component/Assets/atc.ico",
@@ -404,7 +692,7 @@ public sealed class TrayService : IDisposable
                     using var ms = new MemoryStream();
                     resStream.CopyTo(ms);
                     ms.Position = 0;
-                    return (new Drawing.Icon(ms), true, true);
+                    return (new Drawing.Icon(ms, targetSize), true, true, "pack");
                 }
             }
             catch { }
@@ -415,7 +703,7 @@ public sealed class TrayService : IDisposable
             var diskIco = Path.Combine(AppContext.BaseDirectory, "Assets", "atc.ico");
             if (File.Exists(diskIco))
             {
-                return (new Drawing.Icon(diskIco), true, true);
+                return (new Drawing.Icon(diskIco, targetSize), true, true, "disk");
             }
         }
         catch { }
@@ -428,14 +716,17 @@ public sealed class TrayService : IDisposable
                 var extracted = Drawing.Icon.ExtractAssociatedIcon(exePath);
                 if (extracted is not null)
                 {
-                    return (extracted, true, true);
+                    return (extracted, true, true, "exe");
                 }
             }
         }
         catch { }
 
-        return (Drawing.SystemIcons.Application, false, false);
+        return (Drawing.SystemIcons.Application, false, false, "system");
     }
+
+    private static string Truncate(string s, int maxLen) =>
+        string.IsNullOrEmpty(s) ? string.Empty : (s.Length <= maxLen ? s : s[..maxLen]);
 
     private static void DispatchOnUi(Action action)
     {

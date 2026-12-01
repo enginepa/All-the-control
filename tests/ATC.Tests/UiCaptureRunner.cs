@@ -157,7 +157,13 @@ internal static class UiCaptureRunner
                     var loc = new LocalizationService(realLocalesDir, engine.Database);
                     loc.SetLocale("zh_CN", persist: false);
 
-                    using var vm = new MainViewModel(engine, themeMgr, loc, () => { });
+                    using var vm = new MainViewModel(
+                        engine,
+                        themeMgr,
+                        loc,
+                        () => { },
+                        () => "Registered (v4, GUID:demo-0000, Icon=16x16, Custom=True, Err=none)",
+                        () => "Registered (v4, GUID:demo-0000, Icon=16x16, Custom=True, Err=none)");
                     SeedRealisticSnapshots(engine, vm);
 
                     var win = new MainWindow(vm, themeMgr)

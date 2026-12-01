@@ -30,7 +30,7 @@
                          OffContent="{Binding L[settings.theme_light], Mode=OneWay}" />
       </ui:CardControl>
 
-      <ui:CardControl Icon="{ui:SymbolIcon AppsListDetail24}" Margin="0,0,0,16">
+      <ui:CardControl Icon="{ui:SymbolIcon AppsListDetail24}" Margin="0,0,0,8">
         <ui:CardControl.Header>
           <StackPanel>
             <TextBlock Text="{Binding L[settings.language_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
@@ -42,6 +42,20 @@
                   DisplayMemberPath="DisplayName"
                   SelectedValuePath="Code"
                   SelectedValue="{Binding SelectedLocale, Mode=TwoWay}" />
+      </ui:CardControl>
+
+      <ui:CardControl Icon="{ui:SymbolIcon Alert24}" Margin="0,0,0,16">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[settings.tray_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[settings.tray_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding TrayStatusSummary}" FontSize="11" FontFamily="Consolas" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,3,0,0" TextWrapping="Wrap" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="{Binding L[settings.tray_rebuild_btn], Mode=OneWay}"
+                   Icon="{ui:SymbolIcon ArrowSync24}"
+                   Appearance="Secondary"
+                   Command="{Binding RebuildTrayCommand}" />
       </ui:CardControl>
 
       <!-- HTTP REST + WebSocket Gateway -->
