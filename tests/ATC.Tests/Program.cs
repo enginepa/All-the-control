@@ -986,9 +986,9 @@ internal static class Program
 
             // --- Issue #7: Plugin-declared tabs + default collapsed right drawer + Developer Mode ---
             Assert(!vm.IsTelemetryDrawerExpanded, "Right telemetry drawer must be collapsed by default.");
-            Assert(vm.TelemetryDrawerArrowGlyph == "←", "Collapsed drawer handle arrow must point left (←).");
+            Assert(vm.TelemetryDrawerArrowGlyph == "<", "Collapsed drawer handle arrow must point left (<).");
             vm.ToggleTelemetryDrawerCommand.Execute(null);
-            Assert(vm.IsTelemetryDrawerExpanded && vm.TelemetryDrawerArrowGlyph == "→", "Expanded drawer handle arrow must point right (→).");
+            Assert(vm.IsTelemetryDrawerExpanded && vm.TelemetryDrawerArrowGlyph == ">", "Expanded drawer handle arrow must point right (>).");
             vm.ToggleTelemetryDrawerCommand.Execute(null);
             Assert(!vm.IsTelemetryDrawerExpanded, "Drawer must collapse cleanly on second toggle.");
 
@@ -1286,7 +1286,7 @@ internal static class Program
             vm.NewRuleName = "低电量自动调暗键盘";
             vm.NewRuleDeviceId = ecoDev.LogicalDeviceId;
             var battOpt = vm.AutomationTriggerMetrics.FirstOrDefault(m => m.MetricKey == "battery_percent");
-            Assert(battOpt is not null && battOpt.FullDisplayLabel.StartsWith("EcoFlow DELTA 3:", StringComparison.Ordinal),
+            Assert(battOpt is not null && battOpt.FullDisplayLabel.Contains(":电池电量", StringComparison.Ordinal),
                 $"Metric dropdown must format as 'DeviceName:MetricName', got '{battOpt?.FullDisplayLabel}'.");
             vm.NewRuleMetricKey = "battery_percent";
             vm.NewRuleOperator = ComparisonOp.Lte;
@@ -1587,8 +1587,19 @@ internal static class Program
 
             var ecoRule = eng2.Automation.GetRules().First(r => r.Name == "EcoFlow 专属低电量告警");
             Assert(ecoRule.Trigger.DeviceId == ecoDev.LogicalDeviceId &&
-                   ecoRule.Trigger.MetricBinding == "EcoFlow DELTA 3:battery_percent",
-                $"Rule must bind canonically as 'EcoFlow DELTA 3:battery_percent', got '{ecoRule.Trigger.MetricBinding}'.");
+                   ecoRule.Trigger.MetricBinding == $"{vm.Devices.First(d => d.LogicalDeviceId == ecoDev.LogicalDeviceId).DisplayName}:battery_percent",
+                $"Rule must bind canonically as 'DeviceName:battery_percent', got '{ecoRule.Trigger.MetricBinding}'.");
+
+            // Verify plugin localization on device card, status, transport, and enum dropdown options
+            var ecoCard12 = vm.Devices.First(d => d.LogicalDeviceId == ecoDev.LogicalDeviceId);
+            Assert(ecoCard12.DisplayName.Contains("正浩", StringComparison.Ordinal) &&
+                   ecoCard12.StatusText == "离线" &&
+                   ecoCard12.ActiveTransportText == "蓝牙 BLE",
+                $"zh_CN device card must localize name/status/transport, got name='{ecoCard12.DisplayName}', status='{ecoCard12.StatusText}', transport='{ecoCard12.ActiveTransportText}'.");
+            vm.SelectedDevice = vm.Devices.First(d => d.LogicalDeviceId == kbDev.LogicalDeviceId);
+            var lightModeCtrl = vm.SelectedDeviceControls.FirstOrDefault(c => c.ControlId == "light_mode");
+            Assert(lightModeCtrl is not null && lightModeCtrl.SelectOptions.Any(o => o.Value == "ambilight" && o.Label == "流光溢彩"),
+                $"Plugin enum option localization missing for light_mode (got '{lightModeCtrl?.SelectOptions.FirstOrDefault()?.Label}').");
 
             var firedLogs = new List<AutomationExecutionRecord>();
             eng2.Automation.RuleExecuted += rec => firedLogs.Add(rec);

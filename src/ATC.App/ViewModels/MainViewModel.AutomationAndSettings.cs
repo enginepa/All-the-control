@@ -340,7 +340,7 @@ public sealed partial class MainViewModel
                     }
                     else if (value.Kind == ControlKind.Select)
                     {
-                        ActionControlStringValue = AdapterValueHelpers.TryGetString(value.DefaultValue) ?? value.Options?.FirstOrDefault() ?? string.Empty;
+                        ActionControlStringValue = AdapterValueHelpers.TryGetString(value.DefaultValue) ?? value.SelectOptions?.FirstOrDefault()?.Value ?? string.Empty;
                     }
                     else if (value.Kind == ControlKind.Slider)
                     {
@@ -354,7 +354,7 @@ public sealed partial class MainViewModel
     public bool IsActionControlToggle => _selectedActionTargetControl?.Kind == ControlKind.Toggle;
     public bool IsActionControlSelect => _selectedActionTargetControl?.Kind == ControlKind.Select;
     public bool IsActionControlSlider => _selectedActionTargetControl?.Kind == ControlKind.Slider;
-    public List<string> ActionControlOptions => _selectedActionTargetControl?.Options ?? [];
+    public List<ControlSelectOption> ActionControlOptions => _selectedActionTargetControl?.SelectOptions ?? [];
     public double ActionControlMin => _selectedActionTargetControl?.MinValue ?? 0;
     public double ActionControlMax => _selectedActionTargetControl?.MaxValue ?? 100;
     public double ActionControlStep => _selectedActionTargetControl?.Step is > 0 ? _selectedActionTargetControl.Step.Value : 1.0;
@@ -759,12 +759,13 @@ public sealed partial class MainViewModel
             foreach (var ctrl in GetDisplayableControls(dev))
             {
                 var localized = L.GetPluginText(plugin, $"switch.{ctrl.ControlId}.label", ctrl.Label);
+                var selectOpts = BuildLocalizedSelectOptions(plugin, ctrl.ControlId, ctrl.Options);
                 AutomationActionControls.Add(new AutomationControlOption(
                     ctrl.ControlId,
                     ctrl.Capability,
                     ctrl.Kind,
                     localized,
-                    ctrl.Options,
+                    selectOpts,
                     ctrl.MinValue,
                     ctrl.MaxValue,
                     ctrl.Step,
@@ -874,7 +875,7 @@ public sealed partial class MainViewModel
                 }
                 else if (matchedCtrl.Kind == ControlKind.Select)
                 {
-                    ActionControlStringValue = AdapterValueHelpers.TryGetString(rawVal) ?? matchedCtrl.Options?.FirstOrDefault() ?? string.Empty;
+                    ActionControlStringValue = AdapterValueHelpers.TryGetString(rawVal) ?? matchedCtrl.SelectOptions?.FirstOrDefault()?.Value ?? string.Empty;
                 }
                 else if (matchedCtrl.Kind == ControlKind.Slider)
                 {

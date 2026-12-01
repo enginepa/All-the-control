@@ -188,7 +188,9 @@
                                  Visibility="{Binding IsActionControlToggle, Converter={StaticResource BoolToVis}}" />
                 <ComboBox Width="170"
                           ItemsSource="{Binding ActionControlOptions}"
-                          SelectedItem="{Binding ActionControlStringValue, Mode=TwoWay}"
+                          DisplayMemberPath="Label"
+                          SelectedValuePath="Value"
+                          SelectedValue="{Binding ActionControlStringValue, Mode=TwoWay}"
                           Visibility="{Binding IsActionControlSelect, Converter={StaticResource BoolToVis}}" />
                 <ui:NumberBox Width="150"
                               Minimum="{Binding ActionControlMin}"

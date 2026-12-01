@@ -156,11 +156,11 @@
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                       </Border>
                     </WrapPanel>
-                    <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,2,0,0">
-                      <Run Text="{Binding PluginId, Mode=OneWay}" />
-                      <Run Text=" · " />
-                      <Run Text="{Binding ProfileId, Mode=OneWay}" />
-                    </TextBlock>
+                    <TextBlock Text="{Binding PluginDisplayName, Mode=OneWay}"
+                               FontSize="11"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                               Margin="0,2,0,0" />
                   </StackPanel>
                 </DockPanel>
 

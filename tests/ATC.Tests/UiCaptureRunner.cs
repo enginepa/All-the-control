@@ -668,7 +668,8 @@ internal static class UiCaptureRunner
                 (_, _) => Task.CompletedTask,
                 (_, _) => Task.CompletedTask,
                 c => vm.SelectedDevice = c,
-                vm.L);
+                vm.L,
+                pid => engine.Catalog.Plugins.TryGetValue(pid, out var pl) ? pl : null);
             vm.Devices.Add(card);
         }
         vm.RefreshAutomationDeviceOptions();

@@ -165,7 +165,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }
         }
     }
-    public string TelemetryDrawerArrowGlyph => IsTelemetryDrawerExpanded ? "→" : "←";
+    public string TelemetryDrawerArrowGlyph => IsTelemetryDrawerExpanded ? ">" : "<";
     public string TelemetryDrawerToggleTooltip => IsTelemetryDrawerExpanded
         ? L["control.drawer_collapse_tip"]
         : L["control.drawer_expand_tip"];
@@ -923,7 +923,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     L.GetPluginText(plugin, "plugin.description", plugin.Description),
                     FormatMatchSummary(plugin.Match),
                     L["catalog.standard_plugin_profile"],
-                    string.Join(", ", plugin.Capabilities.Select(c => c.Type)),
+                    string.Join(" · ", plugin.Capabilities.Select(c => LocalizeCapabilityName(plugin, c)).Distinct()),
                     winItems,
                     winItems.Count > 0));
                 continue;
@@ -931,7 +931,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             foreach (var prof in plugin.DeviceProfiles.Values.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase))
             {
-                var caps = plugin.GetEffectiveCapabilities(prof.Id).Select(c => c.Type).Distinct();
+                var caps = plugin.GetEffectiveCapabilities(prof.Id)
+                    .Select(c => LocalizeCapabilityName(plugin, c))
+                    .Distinct();
                 var localizedName = L.GetPluginText(plugin, $"device.{prof.Id}.name", prof.Name);
                 var localizedDesc = L.GetPluginText(plugin, $"device.{prof.Id}.description", prof.Description);
                 SupportedDevices.Add(new SupportedDeviceEntry(
@@ -1311,7 +1313,74 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             CurrentPageTag = "control";
             PageNavigationRequested?.Invoke("control");
         },
-        L);
+        L,
+        pid => _engine.Catalog.Plugins.TryGetValue(pid, out var pl) ? pl : null);
+
+    private string LocalizeCapabilityName(PluginManifest? plugin, CapabilityDeclaration cap)
+    {
+        if (!string.IsNullOrWhiteSpace(cap.Name))
+        {
+            var byName = L.GetPluginText(plugin, $"capability.{cap.Name}", string.Empty);
+            if (!string.IsNullOrWhiteSpace(byName) && !string.Equals(byName, $"capability.{cap.Name}", StringComparison.Ordinal))
+            {
+                return byName;
+            }
+        }
+        return L.GetPluginText(plugin, $"capability.{cap.Type}", string.IsNullOrWhiteSpace(cap.Name) ? cap.Type : cap.Name);
+    }
+
+    private List<ControlSelectOption>? BuildLocalizedSelectOptions(PluginManifest? plugin, string controlId, List<string>? rawOptions)
+    {
+        if (rawOptions is null || rawOptions.Count == 0) return null;
+        return rawOptions.Select(opt =>
+        {
+            var bySwitch = L.GetPluginText(plugin, $"switch.{controlId}.options.{opt}", string.Empty);
+            if (!string.IsNullOrWhiteSpace(bySwitch) && !string.Equals(bySwitch, $"switch.{controlId}.options.{opt}", StringComparison.Ordinal))
+            {
+                return new ControlSelectOption(opt, bySwitch);
+            }
+            var byOpt = L.GetPluginText(plugin, $"option.{opt}", opt);
+            return new ControlSelectOption(opt, byOpt);
+        }).ToList();
+    }
+
+    private string LocalizeTelemetryValue(PluginManifest? plugin, string key, string rawVal)
+    {
+        if (string.IsNullOrWhiteSpace(rawVal)) return rawVal;
+        if (key.Equals("transport", StringComparison.OrdinalIgnoreCase))
+        {
+            var tk = rawVal.Trim().ToLowerInvariant() switch
+            {
+                "wired" => "transport.wired",
+                "usb_hid" or "usbhid" => "transport.usb_hid",
+                "dongle_24g" or "dongle24g" or "2.4g" => "transport.dongle_24g",
+                "bluetooth_hid" or "bluetoothhid" => "transport.bluetooth_hid",
+                "ble" => "transport.ble",
+                _ => string.Empty,
+            };
+            if (!string.IsNullOrEmpty(tk)) return L[tk];
+        }
+        if (bool.TryParse(rawVal, out var b))
+        {
+            return b ? L["control.toggle_on"] : L["control.toggle_off"];
+        }
+        if (plugin is not null)
+        {
+            var swKey = $"switch.{key}.options.{rawVal}";
+            var bySwitch = L.GetPluginText(plugin, swKey, string.Empty);
+            if (!string.IsNullOrWhiteSpace(bySwitch) && !string.Equals(bySwitch, swKey, StringComparison.Ordinal))
+            {
+                return bySwitch;
+            }
+            var optKey = $"option.{rawVal}";
+            var byOpt = L.GetPluginText(plugin, optKey, string.Empty);
+            if (!string.IsNullOrWhiteSpace(byOpt) && !string.Equals(byOpt, optKey, StringComparison.Ordinal))
+            {
+                return byOpt;
+            }
+        }
+        return rawVal;
+    }
 
     private void SyncInstances()
     {
@@ -1451,11 +1520,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             };
             dev.Config.TryGetValue(ctrl.ControlId, out var cfgVal);
             var liveVal = ResolveControlValueFromTelemetry(dev, ctrl.ControlId);
+            var selectOpts = BuildLocalizedSelectOptions(plugin, ctrl.ControlId, ctrl.Options);
             SelectedDeviceControls.Add(new ControlItemViewModel(
                 localizedCtrl,
                 liveVal ?? cfgVal,
                 ApplyControlAsync,
-                _ => NotifyDirtyControlsChanged()));
+                _ => NotifyDirtyControlsChanged(),
+                selectOpts));
         }
 
         // Keymap / Macro state (restore saved dev.Config["keymap_bindings"] first, fallback to plugin presets)
@@ -1807,7 +1878,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             descMap.TryGetValue(kv.Key, out var desc);
             var fallback = string.IsNullOrWhiteSpace(desc?.DisplayName) ? kv.Key : desc.DisplayName;
             var localizedName = L.GetPluginText(plugin, $"metric.{kv.Key}", fallback);
-            var valStr = kv.Value.AsString();
+            var valStr = LocalizeTelemetryValue(plugin, kv.Key, kv.Value.AsString());
             var unitStr = kv.Value.Unit ?? desc?.Unit ?? string.Empty;
             var updatedStr = kv.Value.UpdatedAtUtc.LocalDateTime.ToString("HH:mm:ss");
 

@@ -6,6 +6,8 @@ using Wpf.Ui.Controls;
 
 namespace ATC.App.ViewModels;
 
+public sealed record ControlSelectOption(string Value, string Label);
+
 public sealed class ControlItemViewModel : ObservableObject
 {
     private readonly Action<ControlItemViewModel>? _onDirtyChanged;
@@ -21,6 +23,7 @@ public sealed class ControlItemViewModel : ObservableObject
     public ControlKind Kind => Descriptor.Kind;
     public string Label => Descriptor.Label;
     public List<string> Options => Descriptor.Options ?? [];
+    public List<ControlSelectOption> SelectOptions { get; }
     public double MinValue => Descriptor.MinValue ?? 0;
     public double MaxValue => Descriptor.MaxValue ?? 100;
     public double Step => Descriptor.Step is > 0 ? Descriptor.Step.Value : 1.0;
@@ -96,10 +99,12 @@ public sealed class ControlItemViewModel : ObservableObject
         ControlDescriptor descriptor,
         object? currentValue,
         Action<ControlItemViewModel> onApply,
-        Action<ControlItemViewModel>? onDirtyChanged = null)
+        Action<ControlItemViewModel>? onDirtyChanged = null,
+        List<ControlSelectOption>? selectOptions = null)
     {
         Descriptor = descriptor;
         _onDirtyChanged = onDirtyChanged;
+        SelectOptions = selectOptions ?? Options.Select(o => new ControlSelectOption(o, o)).ToList();
         var initial = NormalizeForKind(AdapterValueHelpers.UnwrapValue(currentValue ?? descriptor.Value));
         _value = initial;
         _committedValue = initial;
@@ -270,6 +275,7 @@ public sealed class DeviceCardViewModel : ObservableObject
     private readonly Func<string, TransportPreference, Task> _switchTransportAsync;
     private readonly Action<DeviceCardViewModel> _selectAction;
     private readonly LocalizationService? _loc;
+    private readonly Func<string, PluginManifest?>? _pluginLookup;
 
     private bool _isRefreshing;
     private string? _groupId;
@@ -277,16 +283,48 @@ public sealed class DeviceCardViewModel : ObservableObject
 
     public LogicalDevice Model { get; private set; }
 
+    private PluginManifest? ResolvePlugin() => _pluginLookup?.Invoke(Model.PluginId);
+
     public string LogicalDeviceId => Model.LogicalDeviceId;
-    public string DisplayName => Model.DisplayName;
+    public string DisplayName
+    {
+        get
+        {
+            var plugin = ResolvePlugin();
+            if (_loc is not null && plugin is not null && !string.IsNullOrWhiteSpace(Model.DeviceProfileId))
+            {
+                return _loc.GetPluginText(plugin, $"device.{Model.DeviceProfileId}.name", Model.DisplayName);
+            }
+            return Model.DisplayName;
+        }
+    }
     public string PluginId => Model.PluginId;
     public string ProfileId => Model.DeviceProfileId ?? "-";
+    public string PluginDisplayName
+    {
+        get
+        {
+            var plugin = ResolvePlugin();
+            if (_loc is not null && plugin is not null)
+            {
+                return _loc.GetPluginText(plugin, "plugin.name", plugin.Name);
+            }
+            return PluginId;
+        }
+    }
     public string PluginProfileSummary => $"{PluginId} · {ProfileId}";
     public string SerialOrUidSummary => !string.IsNullOrWhiteSpace(Model.SerialNumber)
         ? Model.SerialNumber
         : (!string.IsNullOrWhiteSpace(Model.CanonicalUid) ? Model.CanonicalUid : "-");
-    public string StatusText => Model.Status.ToString();
-    public string ActiveTransportText => Model.ActiveTransport.ToProtocolString();
+    public string StatusText => Model.Status switch
+    {
+        DeviceStatus.Online => T("device.status.online", "Online"),
+        DeviceStatus.Standby => T("device.status.standby", "Standby"),
+        DeviceStatus.Offline => T("device.status.offline", "Offline"),
+        DeviceStatus.Disconnected => T("device.status.disconnected", "Disconnected"),
+        _ => Model.Status.ToString(),
+    };
+    public string ActiveTransportText => LocalizeTransport(Model.ActiveTransport);
     public bool IsOnline => Model.IsOnline && !Model.IsManuallyDisconnected;
     public bool IsDisconnected => Model.IsManuallyDisconnected;
     public int EndpointCount => Model.Endpoints.Count;
@@ -315,7 +353,7 @@ public sealed class DeviceCardViewModel : ObservableObject
         : T("device.battery_unknown", "No battery telemetry");
     public string ChannelsSummary => Model.Endpoints.Count == 0
         ? T("device.no_channels", "No physical channels")
-        : string.Join(" / ", Model.Endpoints.Select(e => $"{e.Transport.ToProtocolString()}({e.State})").Distinct());
+        : string.Join(" / ", Model.Endpoints.Select(e => $"{LocalizeTransport(e.Transport)} ({LocalizeEndpointState(e.State)})").Distinct());
     public string LastRefreshedText => Model.LastRefreshedUtc.HasValue
         ? FormatT("device.last_refreshed", "Last refreshed: {time}", ("time", Model.LastRefreshedUtc.Value.LocalDateTime.ToString("HH:mm:ss")))
         : T("device.never_refreshed", "Not refreshed yet");
@@ -369,7 +407,8 @@ public sealed class DeviceCardViewModel : ObservableObject
         Func<string, bool, Task> deleteAsync,
         Func<string, TransportPreference, Task> switchTransportAsync,
         Action<DeviceCardViewModel> selectAction,
-        LocalizationService? localization = null)
+        LocalizationService? localization = null,
+        Func<string, PluginManifest?>? pluginLookup = null)
     {
         Model = model;
         _refreshAsync = refreshAsync;
@@ -379,6 +418,7 @@ public sealed class DeviceCardViewModel : ObservableObject
         _switchTransportAsync = switchTransportAsync;
         _selectAction = selectAction;
         _loc = localization;
+        _pluginLookup = pluginLookup;
 
         RefreshCommand = new AsyncRelayCommand(async () =>
         {
@@ -396,12 +436,35 @@ public sealed class DeviceCardViewModel : ObservableObject
 
     public void NotifyLocaleChanged()
     {
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(PluginDisplayName));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(ActiveTransportText));
         OnPropertyChanged(nameof(BatterySummary));
         OnPropertyChanged(nameof(ChannelsSummary));
         OnPropertyChanged(nameof(LastRefreshedText));
         OnPropertyChanged(nameof(ConflictsText));
         OnPropertyChanged(nameof(RefreshButtonLabel));
     }
+
+    private string LocalizeTransport(TransportKind kind) => kind switch
+    {
+        TransportKind.Wired => T("transport.wired", "Wired USB"),
+        TransportKind.UsbHid => T("transport.usb_hid", "USB HID"),
+        TransportKind.Dongle24G => T("transport.dongle_24g", "2.4G Wireless"),
+        TransportKind.BluetoothHid => T("transport.bluetooth_hid", "Bluetooth HID"),
+        TransportKind.Ble => T("transport.ble", "Bluetooth BLE"),
+        _ => kind.ToProtocolString(),
+    };
+
+    private string LocalizeEndpointState(EndpointState state) => state switch
+    {
+        EndpointState.Active => T("endpoint.state.active", "Active"),
+        EndpointState.Available => T("endpoint.state.available", "Available"),
+        EndpointState.Disconnected => T("endpoint.state.disconnected", "Disconnected"),
+        EndpointState.Lost => T("endpoint.state.lost", "Offline"),
+        _ => state.ToString(),
+    };
 
     private string T(string key, string fallback) => _loc is not null ? _loc[key] : fallback;
 

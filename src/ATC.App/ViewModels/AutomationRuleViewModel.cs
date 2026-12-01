@@ -24,7 +24,7 @@ public sealed record AutomationControlOption(
     string Capability,
     ControlKind Kind,
     string DisplayLabel,
-    List<string>? Options,
+    List<ControlSelectOption>? SelectOptions,
     double? MinValue,
     double? MaxValue,
     double? Step,

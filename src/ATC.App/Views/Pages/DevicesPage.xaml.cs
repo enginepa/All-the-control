@@ -55,9 +55,19 @@ public partial class DevicesPage : Page
         foreach (TransportPreference pref in Enum.GetValues(typeof(TransportPreference)))
         {
             var p = pref;
+            var prefKey = p switch
+            {
+                TransportPreference.Auto => "transport.pref.auto",
+                TransportPreference.Wired => "transport.pref.wired",
+                TransportPreference.UsbHid => "transport.pref.usb_hid",
+                TransportPreference.Dongle24G => "transport.pref.dongle_24g",
+                TransportPreference.BluetoothHid => "transport.pref.bluetooth_hid",
+                TransportPreference.Ble => "transport.pref.ble",
+                _ => p.ToString(),
+            };
             var tItem = new System.Windows.Controls.MenuItem
             {
-                Header = p.ToString(),
+                Header = vm.L[prefKey],
                 IsCheckable = true,
                 IsChecked = card.PreferredTransport == p,
             };

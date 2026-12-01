@@ -12,7 +12,7 @@ namespace ATC.App.Views.Pages;
 
 public partial class ControlPage : Page
 {
-    private const double DrawerExpandedWidth = 358.0;
+    private const double DrawerExpandedWidth = 367.0;
     private MainViewModel? _subscribedVm;
     private int _drawerAnimGeneration;
 
