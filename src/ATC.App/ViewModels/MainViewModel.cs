@@ -4,10 +4,13 @@ using System.Windows;
 using ATC.App.Services;
 using ATC.Core;
 using ATC.Core.Automation;
+using ATC.Core.Gateway;
 using ATC.Core.Hosting;
+using ATC.Core.Storage;
 using ATC.Sdk.Adapters;
 using ATC.Sdk.Ipc;
 using ATC.Sdk.Models;
+using Wpf.Ui.Controls;
 
 namespace ATC.App.ViewModels;
 
@@ -43,9 +46,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private string _gatewayBindAddress;
     private int _gatewayPort;
+    private string _gatewayPortText;
     private bool _allowLoopbackWithoutToken;
     private string _wsToken;
     private bool _showTokenPlaintext;
+    private string _gatewayErrorMessage = string.Empty;
 
     private string _newRuleName = "自定义电量联动规则";
     private string _newRuleDeviceId = "*";
@@ -68,6 +73,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _trayStatusSummary = string.Empty;
     private string _trayWarningMessage = string.Empty;
     private string _selectedDeviceCapabilitySignature = string.Empty;
+    private const string AllGroupId = "__all__";
+    private DeviceGroupTabViewModel? _selectedDeviceGroup;
+    private Dictionary<string, string> _deviceGroupAssignments = new(StringComparer.OrdinalIgnoreCase);
+    private CatalogGroupingMode _catalogGroupingMode = CatalogGroupingMode.ByBrand;
+    private CatalogGroupViewModel? _selectedCatalogGroup;
 
     public LocalizationService L { get; }
     public IReadOnlyList<LocaleDescriptor> AvailableLocales => L.AvailableLocales;
@@ -85,6 +95,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<DeviceCardViewModel> Devices { get; } = [];
+    public ObservableCollection<DeviceCardViewModel> FilteredDevices { get; } = [];
+    public ObservableCollection<DeviceGroupTabViewModel> DeviceGroups { get; } = [];
     public ObservableCollection<ControlItemViewModel> SelectedDeviceControls { get; } = [];
     public ObservableCollection<MetricRowViewModel> SelectedDeviceMetrics { get; } = [];
     public ObservableCollection<PluginWindowItemViewModel> SelectedDevicePluginWindows { get; } = [];
@@ -97,6 +109,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> IgnoredEndpoints { get; } = [];
     public ObservableCollection<SupportedDeviceEntry> SupportedDevices { get; } = [];
     public ObservableCollection<SupportedDeviceEntry> FilteredSupportedDevices { get; } = [];
+    public ObservableCollection<CatalogGroupViewModel> CatalogGroups { get; } = [];
 
     public Array TransportPreferences { get; } = Enum.GetValues(typeof(TransportPreference));
     public Array ComparisonOperators { get; } = Enum.GetValues(typeof(ComparisonOp));
@@ -106,11 +119,79 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public bool HasDevices => Devices.Count > 0;
     public bool HasNoDevices => Devices.Count == 0;
+    public bool HasVisibleDevices => FilteredDevices.Count > 0;
+    public bool IsEmptyCustomGroup => HasDevices && FilteredDevices.Count == 0 && CanManageSelectedGroup;
+    public bool CanManageSelectedGroup => SelectedDeviceGroup is { IsAllTab: false };
     public bool HasSelectedDevice => SelectedDevice is not null;
     public bool HasNoSelectedDevice => SelectedDevice is null;
     public bool HasSelectedDevicePluginWindows => SelectedDevicePluginWindows.Count > 0;
     public bool HasIgnoredEndpoints => IgnoredEndpoints.Count > 0;
     public bool HasNoIgnoredEndpoints => IgnoredEndpoints.Count == 0;
+
+    public DeviceGroupTabViewModel? SelectedDeviceGroup
+    {
+        get => _selectedDeviceGroup;
+        set
+        {
+            if (SetField(ref _selectedDeviceGroup, value))
+            {
+                foreach (var g in DeviceGroups)
+                {
+                    g.IsSelected = ReferenceEquals(g, value);
+                }
+                OnPropertyChanged(nameof(CanManageSelectedGroup));
+                ApplyDeviceGroupFilter();
+            }
+        }
+    }
+
+    public CatalogGroupingMode CatalogGroupingMode
+    {
+        get => _catalogGroupingMode;
+        set
+        {
+            if (SetField(ref _catalogGroupingMode, value))
+            {
+                OnPropertyChanged(nameof(IsCatalogByBrand));
+                OnPropertyChanged(nameof(IsCatalogByPlugin));
+                OnPropertyChanged(nameof(CatalogBrandModeAppearance));
+                OnPropertyChanged(nameof(CatalogPluginModeAppearance));
+                ApplyCatalogFilter();
+            }
+        }
+    }
+
+    public bool IsCatalogByBrand => _catalogGroupingMode == CatalogGroupingMode.ByBrand;
+    public bool IsCatalogByPlugin => _catalogGroupingMode == CatalogGroupingMode.ByPlugin;
+    public ControlAppearance CatalogBrandModeAppearance => IsCatalogByBrand ? ControlAppearance.Primary : ControlAppearance.Secondary;
+    public ControlAppearance CatalogPluginModeAppearance => IsCatalogByPlugin ? ControlAppearance.Primary : ControlAppearance.Secondary;
+
+    public CatalogGroupViewModel? SelectedCatalogGroup
+    {
+        get => _selectedCatalogGroup;
+        set
+        {
+            if (SetField(ref _selectedCatalogGroup, value))
+            {
+                OnPropertyChanged(nameof(HasSelectedCatalogGroup));
+                OnPropertyChanged(nameof(HasNoSelectedCatalogGroup));
+            }
+        }
+    }
+
+    public bool HasSelectedCatalogGroup => SelectedCatalogGroup is not null;
+    public bool HasNoSelectedCatalogGroup => SelectedCatalogGroup is null;
+
+    public string InstancesSummaryText
+    {
+        get
+        {
+            int running = Instances.Count(i => string.Equals(i.State, "running", StringComparison.OrdinalIgnoreCase));
+            return L.CurrentLocale == "en_US"
+                ? $"Total host instances: {Instances.Count} ({running} running)"
+                : $"当前宿主实例: {Instances.Count} 个（运行中 {running} 个）";
+        }
+    }
 
     public bool SupportsKeymap
     {
@@ -238,7 +319,49 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public string GatewayBindAddress { get => _gatewayBindAddress; set => SetField(ref _gatewayBindAddress, value); }
-    public int GatewayPort { get => _gatewayPort; set => SetField(ref _gatewayPort, value); }
+    public int GatewayPort
+    {
+        get => _gatewayPort;
+        set
+        {
+            if (SetField(ref _gatewayPort, value))
+            {
+                var asText = value.ToString();
+                if (!string.Equals(_gatewayPortText, asText, StringComparison.Ordinal))
+                {
+                    _gatewayPortText = asText;
+                    OnPropertyChanged(nameof(GatewayPortText));
+                }
+            }
+        }
+    }
+    public string GatewayPortText
+    {
+        get => _gatewayPortText;
+        set
+        {
+            if (SetField(ref _gatewayPortText, value) && int.TryParse(value?.Trim(), out var parsed))
+            {
+                if (_gatewayPort != parsed)
+                {
+                    _gatewayPort = parsed;
+                    OnPropertyChanged(nameof(GatewayPort));
+                }
+            }
+        }
+    }
+    public string GatewayErrorMessage
+    {
+        get => _gatewayErrorMessage;
+        private set
+        {
+            if (SetField(ref _gatewayErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasGatewayError));
+            }
+        }
+    }
+    public bool HasGatewayError => !string.IsNullOrWhiteSpace(_gatewayErrorMessage);
     public bool AllowLoopbackWithoutToken { get => _allowLoopbackWithoutToken; set => SetField(ref _allowLoopbackWithoutToken, value); }
     public string WsToken { get => _wsToken; private set { if (SetField(ref _wsToken, value)) OnPropertyChanged(nameof(DisplayedToken)); } }
     public bool ShowTokenPlaintext { get => _showTokenPlaintext; set { if (SetField(ref _showTokenPlaintext, value)) OnPropertyChanged(nameof(DisplayedToken)); } }
@@ -279,6 +402,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ReloadRawConfigCommand { get; }
     public RelayCommand SaveRawConfigCommand { get; }
     public AsyncRelayCommand SendDebugCommand { get; }
+    public RelayCommand SetCatalogByBrandCommand { get; }
+    public RelayCommand SetCatalogByPluginCommand { get; }
+    public RelayCommand OpenInstancesMonitorCommand { get; }
+    public RelayCommand BackToSettingsCommand { get; }
 
     public event Action<string>? ThemeChangeRequested;
     public event Action<string>? PageNavigationRequested;
@@ -302,35 +429,42 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _gatewayBindAddress = engine.GatewayOptions.BindAddress;
         _gatewayPort = engine.Gateway.ActualPort > 0 ? engine.Gateway.ActualPort : engine.GatewayOptions.Port;
+        _gatewayPortText = _gatewayPort.ToString();
         _allowLoopbackWithoutToken = engine.GatewayOptions.AllowLoopbackWithoutToken;
         _wsToken = engine.GatewayOptions.Token;
 
-        RefreshAllCommand = new AsyncRelayCommand(RefreshAllAsync);
+        void OnAsyncCommandError(Exception ex) => Dispatch(() => StatusMessage = $"操作失败: {ex.Message}");
+
+        RefreshAllCommand = new AsyncRelayCommand(RefreshAllAsync, onException: OnAsyncCommandError);
         RefreshSelectedDeviceCommand = new AsyncRelayCommand(
             () => SelectedDevice is null ? Task.CompletedTask : RefreshSingleAsync(SelectedDevice.LogicalDeviceId),
-            () => SelectedDevice is not null && SelectedDevice.IsOnline);
+            () => SelectedDevice is not null && SelectedDevice.IsOnline,
+            OnAsyncCommandError);
         ScanHardwareCommand = new AsyncRelayCommand(async () =>
         {
             StatusMessage = "正在扫描 USB HID / BLE 硬件...";
             await _engine.Broker.ScanOnceAsync();
             StatusMessage = $"硬件扫描完成，当前已发现 {Devices.Count} 台设备";
-        });
+        }, onException: OnAsyncCommandError);
         ReloadPluginsCommand = new AsyncRelayCommand(async () =>
         {
             await _engine.ReloadPluginsAsync();
             BuildSupportedCatalog();
             StatusMessage = PluginCountSummary;
-        });
+        }, onException: OnAsyncCommandError);
 
         StartInstanceCommand = new AsyncRelayCommand(
             () => SelectedInstance is null ? Task.CompletedTask : _engine.Scheduler.StartInstanceAsync(SelectedInstance.InstanceId),
-            () => SelectedInstance is not null);
+            () => SelectedInstance is not null,
+            OnAsyncCommandError);
         StopInstanceCommand = new AsyncRelayCommand(
             () => SelectedInstance is null ? Task.CompletedTask : _engine.Scheduler.StopInstanceAsync(SelectedInstance.InstanceId, "ui"),
-            () => SelectedInstance is not null);
+            () => SelectedInstance is not null,
+            OnAsyncCommandError);
         RestartInstanceCommand = new AsyncRelayCommand(
             () => SelectedInstance is null ? Task.CompletedTask : _engine.Scheduler.RestartInstanceAsync(SelectedInstance.InstanceId),
-            () => SelectedInstance is not null);
+            () => SelectedInstance is not null,
+            OnAsyncCommandError);
 
         AddUpsPresetsCommand = new RelayCommand(AddUpsPresets);
         AddCustomPowerRuleCommand = new RelayCommand(AddCustomRule);
@@ -348,12 +482,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
             catch { }
         });
-        ApplyGatewaySettingsCommand = new AsyncRelayCommand(async () =>
-        {
-            await _engine.UpdateGatewaySettingsAsync(GatewayBindAddress.Trim(), GatewayPort, AllowLoopbackWithoutToken);
-            OnPropertyChanged(nameof(GatewayClientSummary));
-            StatusMessage = $"网关监听配置已应用: {GatewayBindAddress}:{_engine.Gateway.ActualPort}";
-        });
+        ApplyGatewaySettingsCommand = new AsyncRelayCommand(ApplyGatewaySettingsAsync, onException: OnAsyncCommandError);
         UnignoreEndpointCommand = new AsyncRelayCommand(async obj =>
         {
             if (obj is string epKey)
@@ -361,7 +490,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 await _engine.Broker.UnignoreEndpointAsync(epKey);
                 SyncIgnoredEndpoints();
             }
-        });
+        }, onException: OnAsyncCommandError);
         ToggleThemeCommand = new RelayCommand(() => IsDarkTheme = !IsDarkTheme);
         ExitAppCommand = new RelayCommand(
             () => exitApplication?.Invoke(),
@@ -378,14 +507,68 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         AddKeymapBindingCommand = new RelayCommand(AddKeymapBindingRow);
         ResetKeymapPresetCommand = new RelayCommand(LoadKeymapPresetsForSelected);
-        ApplyKeymapCommand = new AsyncRelayCommand(ApplyKeymapAsync, () => SelectedDevice is not null && SupportsKeymap);
+        ApplyKeymapCommand = new AsyncRelayCommand(ApplyKeymapAsync, () => SelectedDevice is not null && SupportsKeymap, OnAsyncCommandError);
         ReloadRawConfigCommand = new RelayCommand(LoadRawConfigForSelected);
         SaveRawConfigCommand = new RelayCommand(SaveRawConfigForSelected);
-        SendDebugCommand = new AsyncRelayCommand(SendDebugCommandAsync, () => SelectedDevice is not null);
+        SendDebugCommand = new AsyncRelayCommand(SendDebugCommandAsync, () => SelectedDevice is not null, OnAsyncCommandError);
+        SetCatalogByBrandCommand = new RelayCommand(() => CatalogGroupingMode = CatalogGroupingMode.ByBrand);
+        SetCatalogByPluginCommand = new RelayCommand(() => CatalogGroupingMode = CatalogGroupingMode.ByPlugin);
+        OpenInstancesMonitorCommand = new RelayCommand(() =>
+        {
+            if (_engine.Scheduler.ListInstances().Count > 0)
+            {
+                SyncInstances();
+            }
+            CurrentPageTag = "instances";
+            PageNavigationRequested?.Invoke("instances");
+        });
+        BackToSettingsCommand = new RelayCommand(() =>
+        {
+            CurrentPageTag = "settings";
+            PageNavigationRequested?.Invoke("settings");
+        });
 
         L.LocaleChanged += OnLocaleChanged;
         SubscribeEngineEvents();
         SyncAllSnapshots();
+    }
+
+    public async Task ApplyGatewaySettingsAsync()
+    {
+        var rawAddr = (GatewayBindAddress ?? string.Empty).Trim();
+        var rawPort = (GatewayPortText ?? string.Empty).Trim();
+
+        if (!int.TryParse(rawPort, out var parsedPort) || parsedPort < 1 || parsedPort > 65535)
+        {
+            var err = $"无效的监听端口 \"{rawPort}\"，请输入 1~65535 之间的整数。";
+            GatewayErrorMessage = err;
+            StatusMessage = err;
+            return;
+        }
+
+        if (!WebSocketGateway.TryValidateEndpoint(rawAddr, parsedPort, out _, out var normalizedAddr, out var validationError, allowEphemeralZero: false))
+        {
+            var err = validationError ?? "无效的监听地址或端口。";
+            GatewayErrorMessage = err;
+            StatusMessage = err;
+            return;
+        }
+
+        try
+        {
+            await _engine.UpdateGatewaySettingsAsync(normalizedAddr, parsedPort, AllowLoopbackWithoutToken);
+            GatewayBindAddress = normalizedAddr;
+            GatewayPort = _engine.Gateway.ActualPort > 0 ? _engine.Gateway.ActualPort : parsedPort;
+            GatewayErrorMessage = string.Empty;
+            OnPropertyChanged(nameof(GatewayClientSummary));
+            StatusMessage = $"网关监听配置已应用: {GatewayBindAddress}:{_engine.Gateway.ActualPort}";
+        }
+        catch (Exception ex)
+        {
+            GatewayErrorMessage = ex.Message;
+            StatusMessage = $"网关监听配置应用失败: {ex.Message}";
+            OnPropertyChanged(nameof(GatewayClientSummary));
+        }
     }
 
     private void OnLocaleChanged(string _)
@@ -396,6 +579,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(GlobalRefreshLabel));
             OnPropertyChanged(nameof(PluginCountSummary));
             OnPropertyChanged(nameof(KeymapHintText));
+            OnPropertyChanged(nameof(InstancesSummaryText));
+            SyncDeviceGroups();
             BuildSupportedCatalog();
             RebuildSelectedDevicePanels();
         });
@@ -445,14 +630,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var existing = Devices.FirstOrDefault(d => d.LogicalDeviceId.Equals(dev.LogicalDeviceId, StringComparison.OrdinalIgnoreCase));
             if (existing is null)
             {
-                Devices.Add(CreateCardVm(dev));
+                var card = CreateCardVm(dev);
+                ApplyGroupBadgeToCard(card);
+                Devices.Add(card);
                 OnPropertyChanged(nameof(HasDevices));
                 OnPropertyChanged(nameof(HasNoDevices));
             }
             else
             {
                 existing.UpdateModel(dev);
+                ApplyGroupBadgeToCard(existing);
             }
+            ApplyDeviceGroupFilter();
 
             if (SelectedDevice is null && Devices.Count > 0)
             {
@@ -502,6 +691,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     SelectedDevice = Devices.FirstOrDefault();
                 }
             }
+            ApplyDeviceGroupFilter();
             SyncIgnoredEndpoints();
         });
     }
@@ -533,6 +723,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasNoDevices));
         SelectedDevice ??= Devices.FirstOrDefault();
 
+        SyncDeviceGroups();
         BuildSupportedCatalog();
         SyncInstances();
         SyncAutomationRules();
@@ -610,6 +801,188 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ApplyCatalogFilter();
     }
 
+    public void SyncDeviceGroups()
+    {
+        var prevSelectedId = SelectedDeviceGroup?.Id ?? AllGroupId;
+        var records = _engine.Database.LoadDeviceGroups();
+        _deviceGroupAssignments = _engine.Database.LoadDeviceGroupAssignments();
+
+        DeviceGroups.Clear();
+        var allTab = new DeviceGroupTabViewModel(AllGroupId, L["devices.group_all"], isAllTab: true, g => SelectedDeviceGroup = g);
+        DeviceGroups.Add(allTab);
+
+        foreach (var rec in records)
+        {
+            DeviceGroups.Add(new DeviceGroupTabViewModel(rec.Id, rec.Name, isAllTab: false, g => SelectedDeviceGroup = g));
+        }
+
+        foreach (var card in Devices)
+        {
+            ApplyGroupBadgeToCard(card);
+        }
+
+        var nextSelected = DeviceGroups.FirstOrDefault(g => g.Id.Equals(prevSelectedId, StringComparison.OrdinalIgnoreCase)) ?? allTab;
+        _selectedDeviceGroup = nextSelected;
+        foreach (var g in DeviceGroups)
+        {
+            g.IsSelected = ReferenceEquals(g, nextSelected);
+        }
+        OnPropertyChanged(nameof(SelectedDeviceGroup));
+        OnPropertyChanged(nameof(CanManageSelectedGroup));
+        ApplyDeviceGroupFilter();
+    }
+
+    private void ApplyGroupBadgeToCard(DeviceCardViewModel card)
+    {
+        if (_deviceGroupAssignments.TryGetValue(card.LogicalDeviceId, out var gid) &&
+            DeviceGroups.FirstOrDefault(g => !g.IsAllTab && g.Id.Equals(gid, StringComparison.OrdinalIgnoreCase)) is { } grp)
+        {
+            card.SetGroupInfo(grp.Id, grp.Name);
+        }
+        else
+        {
+            card.SetGroupInfo(null, null);
+        }
+    }
+
+    public void ApplyDeviceGroupFilter()
+    {
+        foreach (var g in DeviceGroups)
+        {
+            g.DeviceCount = g.IsAllTab
+                ? Devices.Count
+                : Devices.Count(d => string.Equals(d.GroupId, g.Id, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var activeGroup = SelectedDeviceGroup ?? DeviceGroups.FirstOrDefault();
+        FilteredDevices.Clear();
+        foreach (var card in Devices)
+        {
+            if (activeGroup is null || activeGroup.IsAllTab ||
+                string.Equals(card.GroupId, activeGroup.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredDevices.Add(card);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasDevices));
+        OnPropertyChanged(nameof(HasNoDevices));
+        OnPropertyChanged(nameof(HasVisibleDevices));
+        OnPropertyChanged(nameof(IsEmptyCustomGroup));
+    }
+
+    public DeviceGroupTabViewModel? CreateDeviceGroup(string name)
+    {
+        var trimmed = (name ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return null;
+
+        var existing = DeviceGroups.FirstOrDefault(g => !g.IsAllTab && g.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            SelectedDeviceGroup = existing;
+            return existing;
+        }
+
+        var rec = new DeviceGroupRecord
+        {
+            Id = "grp_" + Guid.NewGuid().ToString("N")[..8],
+            Name = trimmed,
+            SortOrder = DeviceGroups.Count,
+        };
+        _engine.Database.UpsertDeviceGroup(rec);
+        SyncDeviceGroups();
+        var created = DeviceGroups.FirstOrDefault(g => g.Id == rec.Id);
+        if (created is not null) SelectedDeviceGroup = created;
+        StatusMessage = $"已创建设备分组「{trimmed}」";
+        return created;
+    }
+
+    public bool RenameDeviceGroup(string groupId, string newName)
+    {
+        var trimmed = (newName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(groupId) || string.IsNullOrWhiteSpace(trimmed)) return false;
+
+        var tab = DeviceGroups.FirstOrDefault(g => !g.IsAllTab && g.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
+        if (tab is null) return false;
+
+        var idx = DeviceGroups.IndexOf(tab);
+        _engine.Database.UpsertDeviceGroup(new DeviceGroupRecord
+        {
+            Id = tab.Id,
+            Name = trimmed,
+            SortOrder = Math.Max(0, idx),
+        });
+        SyncDeviceGroups();
+        StatusMessage = $"已将分组重命名为「{trimmed}」";
+        return true;
+    }
+
+    public bool DeleteDeviceGroup(string groupId)
+    {
+        if (string.IsNullOrWhiteSpace(groupId) || groupId == AllGroupId) return false;
+        var tab = DeviceGroups.FirstOrDefault(g => !g.IsAllTab && g.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
+        if (tab is null) return false;
+
+        _engine.Database.DeleteDeviceGroup(tab.Id);
+        if (SelectedDeviceGroup?.Id == tab.Id)
+        {
+            _selectedDeviceGroup = DeviceGroups.FirstOrDefault();
+        }
+        SyncDeviceGroups();
+        StatusMessage = $"已删除分组「{tab.Name}」（组内设备已保留在「全部」中）";
+        return true;
+    }
+
+    public void AssignDeviceToGroup(string logicalDeviceId, string? groupId)
+    {
+        var normalizedGid = string.IsNullOrWhiteSpace(groupId) || groupId == AllGroupId ? null : groupId;
+        _engine.Database.SetDeviceGroup(logicalDeviceId, normalizedGid);
+        if (normalizedGid is null)
+        {
+            _deviceGroupAssignments.Remove(logicalDeviceId);
+        }
+        else
+        {
+            _deviceGroupAssignments[logicalDeviceId] = normalizedGid;
+        }
+
+        if (Devices.FirstOrDefault(d => d.LogicalDeviceId.Equals(logicalDeviceId, StringComparison.OrdinalIgnoreCase)) is { } card)
+        {
+            ApplyGroupBadgeToCard(card);
+        }
+        ApplyDeviceGroupFilter();
+        var groupLabel = normalizedGid is null
+            ? L["devices.menu_group_none"]
+            : (DeviceGroups.FirstOrDefault(g => g.Id == normalizedGid)?.Name ?? normalizedGid);
+        StatusMessage = $"已更新设备分组：{groupLabel}";
+    }
+
+    public IReadOnlyList<DeviceCardViewModel> GetMergeCandidatesFor(DeviceCardViewModel source) =>
+        Devices.Where(d =>
+            !d.LogicalDeviceId.Equals(source.LogicalDeviceId, StringComparison.OrdinalIgnoreCase) &&
+            d.PluginId.Equals(source.PluginId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    public async Task MergeDevicesAsync(string sourceLogicalId, string targetLogicalId)
+    {
+        var merged = await _engine.Broker.MergeLogicalDevicesAsync(sourceLogicalId, targetLogicalId);
+        if (merged is not null)
+        {
+            SyncDeviceGroups();
+            StatusMessage = $"已手动合并逻辑设备至「{merged.DisplayName}」（当前共 {merged.Endpoints.Count} 个物理通道）";
+        }
+    }
+
+    public async Task SplitDeviceAsync(string logicalDeviceId, string? endpointKey = null)
+    {
+        var splitList = await _engine.Broker.SplitLogicalDeviceAsync(logicalDeviceId, endpointKey);
+        if (splitList.Count > 0)
+        {
+            SyncDeviceGroups();
+            StatusMessage = $"已拆分出 {splitList.Count} 个独立逻辑设备";
+        }
+    }
+
     private void ApplyCatalogFilter()
     {
         FilteredSupportedDevices.Clear();
@@ -620,14 +993,117 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 item.DeviceName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 item.ProfileId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 item.PluginId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                item.PluginName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 item.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 item.MatchSummary.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 item.SpecsSummary.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                item.Arch.Contains(q, StringComparison.OrdinalIgnoreCase))
+                item.Arch.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                ResolveBrandDisplayName(item.PluginId, item.PluginName).Contains(q, StringComparison.OrdinalIgnoreCase))
             {
                 FilteredSupportedDevices.Add(item);
             }
         }
+
+        RebuildCatalogMasterDetail();
+    }
+
+    private void RebuildCatalogMasterDetail()
+    {
+        var prevKey = SelectedCatalogGroup?.Key;
+        CatalogGroups.Clear();
+
+        var modelsByPlugin = FilteredSupportedDevices
+            .GroupBy(m => m.PluginId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        var sections = new List<(string BrandKey, string BrandTitle, CatalogPluginSectionViewModel Section)>();
+        foreach (var kv in modelsByPlugin.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var models = kv.Value;
+            _engine.Catalog.Plugins.TryGetValue(kv.Key, out var plugin);
+            var first = models[0];
+            var pluginName = plugin is not null ? L.GetPluginText(plugin, "plugin.name", plugin.Name) : first.PluginName;
+            var pluginDesc = plugin is not null ? L.GetPluginText(plugin, "plugin.description", plugin.Description) : string.Empty;
+            var pluginWindows = first.PluginWindows;
+            var version = plugin?.Version ?? "1.0.0";
+
+            var section = new CatalogPluginSectionViewModel(
+                kv.Key,
+                pluginName,
+                version,
+                first.Arch,
+                first.RunMode,
+                pluginDesc,
+                pluginWindows,
+                pluginWindows.Count > 0,
+                models);
+
+            var brandKey = ResolveBrandKey(kv.Key);
+            var brandTitle = ResolveBrandDisplayName(kv.Key, pluginName);
+            sections.Add((brandKey, brandTitle, section));
+        }
+
+        if (_catalogGroupingMode == CatalogGroupingMode.ByBrand)
+        {
+            foreach (var grp in sections
+                .GroupBy(s => s.BrandKey, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.First().BrandTitle, StringComparer.OrdinalIgnoreCase))
+            {
+                var pluginSections = grp.Select(x => x.Section).ToList();
+                int modelCount = pluginSections.Sum(p => p.Models.Count);
+                var archSet = string.Join(" / ", pluginSections.Select(p => p.Arch).Distinct(StringComparer.OrdinalIgnoreCase));
+                string subtitle = L.CurrentLocale == "en_US"
+                    ? $"{pluginSections.Count} plugin(s) · {archSet}"
+                    : $"{pluginSections.Count} 个插件 · {archSet}";
+                CatalogGroups.Add(new CatalogGroupViewModel(
+                    $"brand:{grp.Key}",
+                    grp.First().BrandTitle,
+                    subtitle,
+                    $"{modelCount}",
+                    modelCount,
+                    pluginSections.Count,
+                    pluginSections));
+            }
+        }
+        else
+        {
+            foreach (var item in sections.OrderBy(s => s.Section.PluginId, StringComparer.OrdinalIgnoreCase))
+            {
+                var s = item.Section;
+                CatalogGroups.Add(new CatalogGroupViewModel(
+                    $"plugin:{s.PluginId}",
+                    s.PluginName,
+                    $"{s.PluginId} · {s.Arch}",
+                    $"{s.Models.Count}",
+                    s.Models.Count,
+                    1,
+                    [s]));
+            }
+        }
+
+        SelectedCatalogGroup = CatalogGroups.FirstOrDefault(g => string.Equals(g.Key, prevKey, StringComparison.OrdinalIgnoreCase))
+                               ?? CatalogGroups.FirstOrDefault();
+    }
+
+    private static string ResolveBrandKey(string pluginId)
+    {
+        var dot = pluginId.IndexOf('.');
+        return (dot > 0 ? pluginId[..dot] : pluginId).Trim().ToLowerInvariant();
+    }
+
+    private string ResolveBrandDisplayName(string pluginId, string pluginName)
+    {
+        var key = ResolveBrandKey(pluginId);
+        bool en = string.Equals(L.CurrentLocale, "en_US", StringComparison.OrdinalIgnoreCase);
+        return key switch
+        {
+            "ecoflow" => en ? "EcoFlow" : "正浩 EcoFlow",
+            "inphic" => en ? "INPHIC" : "英菲克 INPHIC",
+            "langtu" => en ? "LANGTU" : "狼途 LANGTU",
+            _ => !string.IsNullOrWhiteSpace(pluginName)
+                ? pluginName.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0]
+                : char.ToUpperInvariant(key[0]) + key[1..],
+        };
     }
 
     private static string FormatMatchSummary(PluginMatch? match, Dictionary<string, JsonElement>? pparams = null)
@@ -691,6 +1167,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             Instances.Add(inst);
         }
         SelectedInstance = Instances.FirstOrDefault(i => i.InstanceId == prevId) ?? Instances.FirstOrDefault();
+        OnPropertyChanged(nameof(InstancesSummaryText));
     }
 
     private void SyncAutomationRules()
@@ -1125,6 +1602,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _engine.InstanceChanged -= OnInstanceChanged;
         _engine.AutomationExecuted -= OnAutomationExecuted;
         Devices.Clear();
+        FilteredDevices.Clear();
+        DeviceGroups.Clear();
         SelectedDeviceControls.Clear();
         SelectedDeviceMetrics.Clear();
         SelectedDevicePluginWindows.Clear();
@@ -1135,5 +1614,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IgnoredEndpoints.Clear();
         SupportedDevices.Clear();
         FilteredSupportedDevices.Clear();
+        CatalogGroups.Clear();
     }
 }

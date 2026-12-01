@@ -44,15 +44,71 @@ public sealed class WebSocketGateway : IAsyncDisposable
         _options = options;
     }
 
+    public static bool TryValidateEndpoint(
+        string? bindAddress,
+        int port,
+        out IPAddress? parsedIp,
+        out string normalizedAddress,
+        out string? errorMessage,
+        bool allowEphemeralZero = false)
+    {
+        parsedIp = null;
+        normalizedAddress = string.Empty;
+        errorMessage = null;
+
+        var trimmed = (bindAddress ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            errorMessage = "监听地址不能为空，请输入有效的 IPv4/IPv6 地址（如 127.0.0.1 或 0.0.0.0）。";
+            return false;
+        }
+
+        bool looksLikeCanonicalIp =
+            trimmed.Contains(':') ||
+            trimmed.Count(c => c == '.') == 3;
+
+        if (!looksLikeCanonicalIp || !IPAddress.TryParse(trimmed, out var ip))
+        {
+            errorMessage = $"无效的监听 IP 地址 \"{trimmed}\"，请输入标准 IPv4/IPv6 地址（如 127.0.0.1 或 0.0.0.0，不支持主机名）。";
+            return false;
+        }
+
+        int minPort = allowEphemeralZero ? 0 : 1;
+        if (port < minPort || port > 65535)
+        {
+            errorMessage = $"无效的监听端口 {port}，端口号必须在 {minPort}~65535 之间。";
+            return false;
+        }
+
+        parsedIp = ip;
+        normalizedAddress = ip.ToString();
+        return true;
+    }
+
     public void Start()
     {
         if (_listener is not null)
         {
             return;
         }
-        var ip = IPAddress.Parse(_options.BindAddress);
-        _listener = new TcpListener(ip, _options.Port);
-        _listener.Start();
+        if (!TryValidateEndpoint(_options.BindAddress, _options.Port, out var ip, out var normalized, out var err, allowEphemeralZero: true) || ip is null)
+        {
+            throw new ArgumentException(err ?? "无效的网关监听配置。");
+        }
+
+        var listener = new TcpListener(ip, _options.Port);
+        try
+        {
+            listener.Start();
+        }
+        catch
+        {
+            try { listener.Stop(); } catch { }
+            throw;
+        }
+
+        _options.BindAddress = normalized;
+        _listener = listener;
         ActualPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _cts = new CancellationTokenSource();
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
@@ -60,12 +116,65 @@ public sealed class WebSocketGateway : IAsyncDisposable
 
     public async Task RestartAsync(string bindAddress, int port, bool allowLoopbackWithoutToken, string token)
     {
+        if (!TryValidateEndpoint(bindAddress, port, out _, out var normalized, out var err, allowEphemeralZero: false))
+        {
+            throw new ArgumentException(err ?? "无效的网关监听配置。");
+        }
+
+        bool wasRunning = _listener is not null;
+        string prevAddr = _options.BindAddress;
+        int prevPort = ActualPort > 0 ? ActualPort : _options.Port;
+        bool prevAllowLoopback = _options.AllowLoopbackWithoutToken;
+        string prevToken = _options.Token;
+
+        if (wasRunning &&
+            string.Equals(prevAddr, normalized, StringComparison.OrdinalIgnoreCase) &&
+            prevPort == port)
+        {
+            _options.AllowLoopbackWithoutToken = allowLoopbackWithoutToken;
+            _options.Token = token;
+            return;
+        }
+
         await StopAsync().ConfigureAwait(false);
-        _options.BindAddress = bindAddress;
+        _options.BindAddress = normalized;
         _options.Port = port;
         _options.AllowLoopbackWithoutToken = allowLoopbackWithoutToken;
         _options.Token = token;
-        Start();
+
+        try
+        {
+            Start();
+        }
+        catch (Exception ex)
+        {
+            _listener = null;
+            _options.BindAddress = prevAddr;
+            _options.Port = prevPort;
+            _options.AllowLoopbackWithoutToken = prevAllowLoopback;
+            _options.Token = prevToken;
+
+            bool rolledBack = false;
+            if (wasRunning)
+            {
+                try
+                {
+                    Start();
+                    rolledBack = true;
+                }
+                catch
+                {
+                    // Rollback failed; report original failure cleanly.
+                }
+            }
+
+            var suffix = rolledBack
+                ? $"；已自动回滚至原监听 {prevAddr}:{ActualPort}。"
+                : "。";
+            throw new InvalidOperationException(
+                $"无法在 {normalized}:{port} 启动监听（端口可能已被占用或地址不可用）：{ex.Message}{suffix}",
+                ex);
+        }
     }
 
     public void UpdateToken(string token)

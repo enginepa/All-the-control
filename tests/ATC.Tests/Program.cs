@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.Loader;
 using System.Text;
@@ -115,6 +116,12 @@ internal static class Program
 
             await TestAutomationEngineAsync(engine);
             Log("[PASS] Test 7: Generic AutomationEngine (Hysteresis + Sustained + Cooldown + Cancelable Power Countdown).");
+
+            await TestGatewayValidationRollbackAndCommandGuardsAsync(engine, realLocalesDir);
+            Log("[PASS] Test 8: AsyncRelayCommand exception guard + Gateway IP/port validation + port conflict rollback & SQLite integrity.");
+
+            await TestDeviceGroupsManualMergeSplitAndCatalogModesAsync(engine, realPluginsDir, realLocalesDir);
+            Log("[PASS] Test 9: Custom Device Groups + Manual Merge/Split SQLite persistence + Brand/Plugin Master-Detail Catalog + Demoted Instances.");
 
             Log("DOTNET_ALL_TESTS_PASSED");
             return 0;
@@ -333,6 +340,10 @@ internal static class Program
                     };
                     win.Show();
                     PumpDispatcher(DispatcherPriority.ContextIdle);
+
+                    Assert(!win.HasPrimaryNavItem("instances"), "Instances must be demoted from primary left navigation bar.");
+                    Assert(win.HasPrimaryNavItem("devices") && win.HasPrimaryNavItem("control") && win.HasPrimaryNavItem("catalog") && win.HasPrimaryNavItem("automation"),
+                        "Primary navigation must keep devices/control/catalog/automation.");
 
                     foreach (var tag in new[] { "devices", "control", "catalog", "instances", "automation", "settings" })
                     {
@@ -558,6 +569,278 @@ internal static class Program
         Assert(cfgResp.StatusCode == HttpStatusCode.OK, "PUT /config expected 200.");
         Assert(engine.Broker.GetDevice("sim.x86_mouse:sn:M-SN-1")?.Config.ContainsKey("rest_test_key") == true,
             "REST PUT /config must update Broker SQLite config.");
+    }
+
+    private static int AllocateFreeLoopbackPort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int p = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return p;
+    }
+
+    private static async Task TestGatewayValidationRollbackAndCommandGuardsAsync(AtcEngine engine, string realLocalesDir)
+    {
+        // 1. AsyncRelayCommand local & global exception guards (must not throw/crash and must reset IsRunning)
+        Exception? localCaught = null;
+        var failingLocalCmd = new AsyncRelayCommand(
+            async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("local_boom");
+            },
+            onException: ex => localCaught = ex);
+        await failingLocalCmd.ExecuteAsync();
+        Assert(localCaught is InvalidOperationException && localCaught.Message == "local_boom",
+            "AsyncRelayCommand must catch exceptions and invoke onException.");
+        Assert(!failingLocalCmd.IsRunning && failingLocalCmd.CanExecute(null),
+            "AsyncRelayCommand must reset IsRunning and CanExecute after exception.");
+
+        Exception? globalCaught = null;
+        var prevGlobal = AsyncRelayCommand.GlobalExceptionHandler;
+        try
+        {
+            AsyncRelayCommand.GlobalExceptionHandler = ex => globalCaught = ex;
+            var failingGlobalCmd = new AsyncRelayCommand(() => Task.FromException(new FormatException("global_boom")));
+            await failingGlobalCmd.ExecuteAsync();
+            Assert(globalCaught is FormatException && globalCaught.Message == "global_boom",
+                "AsyncRelayCommand must route unhandled exceptions to GlobalExceptionHandler.");
+        }
+        finally
+        {
+            AsyncRelayCommand.GlobalExceptionHandler = prevGlobal;
+        }
+
+        // 2. Establish a clean persisted baseline portA on 127.0.0.1
+        int portA = AllocateFreeLoopbackPort();
+        await engine.UpdateGatewaySettingsAsync("127.0.0.1", portA, false);
+        Assert(engine.Gateway.ActualPort == portA, $"Expected gateway bound to portA={portA}, got {engine.Gateway.ActualPort}.");
+        Assert(engine.Database.GetSetting("ws_bind_address") == "127.0.0.1" &&
+               engine.Database.GetSetting("ws_port") == portA.ToString() &&
+               engine.Database.GetSetting("ws_allow_loopback_no_auth") == "False",
+            "Baseline valid gateway settings must be persisted to SQLite.");
+
+        using var httpHandler = new HttpClientHandler { UseProxy = false };
+        using var http = new HttpClient(httpHandler);
+
+        async Task AssertHealthAliveOnPortAsync(int expectedPort)
+        {
+            var r = await http.GetAsync($"http://127.0.0.1:{expectedPort}/health");
+            Assert(r.StatusCode == HttpStatusCode.OK, $"Gateway /health on 127.0.0.1:{expectedPort} expected 200, got {r.StatusCode}");
+        }
+
+        await AssertHealthAliveOnPortAsync(portA);
+
+        // 3. Invalid IP / hostname / port inputs must throw ArgumentException without dirtying SQLite or interrupting listener
+        foreach (var (badAddr, badPort) in new[]
+        {
+            ("localhost", portA),
+            ("not_an_ip", portA),
+            ("12345", portA),
+            ("", portA),
+            ("127.0.0.1", 0),
+            ("127.0.0.1", -1),
+            ("127.0.0.1", 70000),
+        })
+        {
+            bool threwArg = false;
+            try
+            {
+                await engine.UpdateGatewaySettingsAsync(badAddr, badPort, true);
+            }
+            catch (ArgumentException)
+            {
+                threwArg = true;
+            }
+            Assert(threwArg, $"UpdateGatewaySettingsAsync('{badAddr}', {badPort}) must throw ArgumentException.");
+            Assert(engine.Database.GetSetting("ws_bind_address") == "127.0.0.1" &&
+                   engine.Database.GetSetting("ws_port") == portA.ToString() &&
+                   engine.Database.GetSetting("ws_allow_loopback_no_auth") == "False",
+                $"Invalid input ('{badAddr}', {badPort}) must not write dirty config to SQLite.");
+            Assert(engine.Gateway.ActualPort == portA, "Active gateway port must remain unchanged after invalid input.");
+        }
+        await AssertHealthAliveOnPortAsync(portA);
+
+        // 4. Occupied port conflict must fail cleanly, automatically roll back to portA, and keep SQLite clean
+        using var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        int occupiedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+
+        bool threwConflict = false;
+        try
+        {
+            await engine.UpdateGatewaySettingsAsync("127.0.0.1", occupiedPort, true);
+        }
+        catch (InvalidOperationException ex)
+        {
+            threwConflict = ex.Message.Contains(occupiedPort.ToString(), StringComparison.Ordinal);
+        }
+        Assert(threwConflict, $"Port conflict on {occupiedPort} must throw descriptive InvalidOperationException.");
+        Assert(engine.Gateway.ActualPort == portA && engine.GatewayOptions.BindAddress == "127.0.0.1",
+            $"Gateway must automatically roll back to 127.0.0.1:{portA} after port conflict (actual={engine.Gateway.ActualPort}).");
+        Assert(engine.Database.GetSetting("ws_bind_address") == "127.0.0.1" &&
+               engine.Database.GetSetting("ws_port") == portA.ToString() &&
+               engine.Database.GetSetting("ws_allow_loopback_no_auth") == "False",
+            "Port conflict must not persist dirty config into SQLite.");
+        await AssertHealthAliveOnPortAsync(portA);
+
+        // 5. MainViewModel.ApplyGatewaySettingsCommand friendly validation, conflict handling, and valid switch
+        var themeMgr = new ThemeManager("", engine.Database);
+        var loc = new LocalizationService(realLocalesDir, engine.Database);
+        using var vm = new MainViewModel(engine, themeMgr, loc);
+
+        // 5a. Hostname 'localhost' -> friendly error, no crash, SQLite intact
+        vm.GatewayBindAddress = "localhost";
+        vm.GatewayPortText = portA.ToString();
+        await vm.ApplyGatewaySettingsCommand.ExecuteAsync();
+        Assert(vm.HasGatewayError && vm.GatewayErrorMessage.Contains("localhost", StringComparison.OrdinalIgnoreCase),
+            $"ApplyGatewaySettingsCommand must surface friendly error for 'localhost', got '{vm.GatewayErrorMessage}'.");
+        Assert(engine.Database.GetSetting("ws_bind_address") == "127.0.0.1", "SQLite must remain clean after VM invalid IP.");
+
+        // 5b. Non-numeric port -> friendly error, no crash
+        vm.GatewayBindAddress = "127.0.0.1";
+        vm.GatewayPortText = "abc";
+        await vm.ApplyGatewaySettingsCommand.ExecuteAsync();
+        Assert(vm.HasGatewayError && vm.GatewayErrorMessage.Contains("abc", StringComparison.Ordinal),
+            $"ApplyGatewaySettingsCommand must surface friendly error for non-numeric port, got '{vm.GatewayErrorMessage}'.");
+
+        // 5c. Occupied port via VM command -> friendly error, rollback preserved, SQLite intact
+        vm.GatewayBindAddress = "127.0.0.1";
+        vm.GatewayPortText = occupiedPort.ToString();
+        await vm.ApplyGatewaySettingsCommand.ExecuteAsync();
+        Assert(vm.HasGatewayError && vm.GatewayErrorMessage.Contains(occupiedPort.ToString(), StringComparison.Ordinal),
+            $"ApplyGatewaySettingsCommand must surface friendly error for occupied port {occupiedPort}, got '{vm.GatewayErrorMessage}'.");
+        Assert(engine.Gateway.ActualPort == portA && engine.Database.GetSetting("ws_port") == portA.ToString(),
+            "Occupied port via VM must keep rolled-back portA active and SQLite clean.");
+        await AssertHealthAliveOnPortAsync(portA);
+
+        // 5d. Valid new free port via VM command -> succeeds, clears error, persists to SQLite, serves /health
+        int portB = AllocateFreeLoopbackPort();
+        vm.GatewayBindAddress = "127.0.0.1";
+        vm.GatewayPortText = portB.ToString();
+        await vm.ApplyGatewaySettingsCommand.ExecuteAsync();
+        Assert(!vm.HasGatewayError && engine.Gateway.ActualPort == portB,
+            $"Valid port switch to {portB} must succeed and clear error (err='{vm.GatewayErrorMessage}').");
+        Assert(engine.Database.GetSetting("ws_port") == portB.ToString(),
+            "Successful port switch must persist new port to SQLite.");
+        await AssertHealthAliveOnPortAsync(portB);
+    }
+
+    private static async Task TestDeviceGroupsManualMergeSplitAndCatalogModesAsync(
+        AtcEngine engine,
+        string realPluginsDir,
+        string realLocalesDir)
+    {
+        // 1. Seed two separate endpoints for the same plugin and verify manual merge + persistence + split
+        var p64 = engine.Catalog.Plugins["sim.x64_kb"];
+        var epWired = new ChannelEndpoint
+        {
+            EndpointKey = "hid:0x3434:0x0101:merge_wired",
+            Transport = TransportKind.Wired,
+            Vid = "0x3434",
+            Pid = "0x0101",
+            Priority = TransportKind.Wired.GetPriority(),
+            State = EndpointState.Active,
+        };
+        var ep24g = new ChannelEndpoint
+        {
+            EndpointKey = "hid:0x3434:0x0102:merge_24g",
+            Transport = TransportKind.Dongle24G,
+            Vid = "0x3434",
+            Pid = "0x0102",
+            Priority = TransportKind.Dongle24G.GetPriority(),
+            State = EndpointState.Active,
+        };
+
+        await engine.Broker.ReconcileCandidatesAsync(
+        [
+            new DiscoveredEndpointCandidate(p64, p64.GetDeviceProfile(), epWired, "Sim KB Wired", "sim.x64_kb:wired:A", "lock:w", new()),
+            new DiscoveredEndpointCandidate(p64, p64.GetDeviceProfile(), ep24g, "Sim KB 2.4G", "sim.x64_kb:24g:B", "lock:24", new()),
+        ]);
+
+        Assert(engine.Broker.GetDevice("sim.x64_kb:wired:A") is not null &&
+               engine.Broker.GetDevice("sim.x64_kb:24g:B") is not null,
+            "Both unmerged devices must exist before manual merge.");
+
+        var merged = await engine.Broker.MergeLogicalDevicesAsync("sim.x64_kb:24g:B", "sim.x64_kb:wired:A");
+        Assert(merged is not null && merged.Endpoints.Count == 2,
+            $"Merged device must combine both endpoints (got {merged?.Endpoints.Count}).");
+        Assert(engine.Broker.GetDevice("sim.x64_kb:24g:B") is null,
+            "Source device must be removed after manual merge.");
+        Assert(engine.Database.LoadManualEndpointMerges().ContainsKey("hid:0x3434:0x0102:merge_24g"),
+            "Manual merge mapping must be persisted to SQLite.");
+
+        // Re-reconcile with same two raw endpoints -> persisted merge mapping must keep them combined
+        await engine.Broker.ReconcileCandidatesAsync(
+        [
+            new DiscoveredEndpointCandidate(p64, p64.GetDeviceProfile(), epWired, "Sim KB Wired", "sim.x64_kb:wired:A", "lock:w", new()),
+            new DiscoveredEndpointCandidate(p64, p64.GetDeviceProfile(), ep24g, "Sim KB 2.4G", "sim.x64_kb:24g:B", "lock:24", new()),
+        ]);
+        Assert(engine.Broker.GetDevice("sim.x64_kb:24g:B") is null &&
+               engine.Broker.GetDevice("sim.x64_kb:wired:A")?.Endpoints.Count == 2,
+            "Persisted manual merge must keep both endpoints combined across discovery scans.");
+
+        // Split back into two standalone devices
+        var splitDevs = await engine.Broker.SplitLogicalDeviceAsync("sim.x64_kb:wired:A");
+        Assert(splitDevs.Count == 1 &&
+               engine.Broker.GetDevice("sim.x64_kb:wired:A")?.Endpoints.Count == 1 &&
+               engine.Broker.GetDevice("sim.x64_kb:24g:B")?.Endpoints.Count == 1,
+            "SplitLogicalDeviceAsync must restore the merged endpoint as a standalone device.");
+        Assert(!engine.Database.LoadManualEndpointMerges().ContainsKey("hid:0x3434:0x0102:merge_24g"),
+            "SplitLogicalDeviceAsync must delete the manual merge mapping from SQLite.");
+
+        // 2. Verify Custom Device Groups CRUD + filtering + SQLite persistence
+        var themeMgr = new ThemeManager("", engine.Database);
+        var loc = new LocalizationService(realLocalesDir, engine.Database);
+        using var vm = new MainViewModel(engine, themeMgr, loc);
+
+        var grp = vm.CreateDeviceGroup("桌面外设");
+        Assert(grp is not null && engine.Database.LoadDeviceGroups().Any(g => g.Name == "桌面外设"),
+            "CreateDeviceGroup must persist to SQLite.");
+        vm.AssignDeviceToGroup("sim.x64_kb:wired:A", grp!.Id);
+        Assert(engine.Database.LoadDeviceGroupAssignments()["sim.x64_kb:wired:A"] == grp.Id,
+            "AssignDeviceToGroup must persist to SQLite.");
+
+        vm.SelectedDeviceGroup = vm.DeviceGroups.First(g => g.Id == grp.Id);
+        Assert(vm.FilteredDevices.Count == 1 && vm.FilteredDevices[0].LogicalDeviceId == "sim.x64_kb:wired:A",
+            "Selecting custom group must filter FilteredDevices accurately.");
+
+        Assert(vm.RenameDeviceGroup(grp.Id, "核心外设"), "RenameDeviceGroup must succeed.");
+        Assert(engine.Database.LoadDeviceGroups().Any(g => g.Id == grp.Id && g.Name == "核心外设"),
+            "RenameDeviceGroup must persist updated name to SQLite.");
+
+        Assert(vm.DeleteDeviceGroup(grp.Id), "DeleteDeviceGroup must succeed.");
+        Assert(vm.SelectedDeviceGroup?.IsAllTab == true && !engine.Database.LoadDeviceGroups().Any(g => g.Id == grp.Id),
+            "DeleteDeviceGroup must remove group from SQLite and return to All tab.");
+
+        // 3. Verify Brand vs Plugin Master-Detail Catalog on real 3-plugin catalog
+        var tempCatData = Path.Combine(Path.GetTempPath(), "atc_cat_test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempCatData);
+        try
+        {
+            var realPaths = new PortablePaths(AppContext.BaseDirectory, tempCatData, realPluginsDir, realLocalesDir);
+            await using var catEng = new AtcEngine(realPaths, startDiscoveryLoop: false, hidEnumeratorOverride: () => [], overrideGatewayPort: 0, dryRunPower: true);
+            using var catVm = new MainViewModel(catEng, new ThemeManager("", catEng.Database), new LocalizationService(realLocalesDir, catEng.Database));
+
+            Assert(catVm.CatalogGroupingMode == CatalogGroupingMode.ByBrand && catVm.CatalogGroups.Count == 3,
+                $"Expected 3 brand groups in ByBrand mode, got {catVm.CatalogGroups.Count}.");
+            var ecoBrand = catVm.CatalogGroups.First(g => g.Key == "brand:ecoflow");
+            Assert(ecoBrand.Plugins.Count == 1 && ecoBrand.Plugins[0].Models.Count == 3 && ecoBrand.Plugins[0].PluginWindows.Count == 1,
+                "EcoFlow brand section must expose 3 models and 1 unified extension window on the plugin section.");
+
+            catVm.CatalogGroupingMode = CatalogGroupingMode.ByPlugin;
+            Assert(catVm.CatalogGroups.Count == 3 && catVm.CatalogGroups.All(g => g.Key.StartsWith("plugin:")),
+                "ByPlugin mode must list each plugin individually.");
+
+            catVm.CatalogSearchText = "IN9 PRO";
+            Assert(catVm.CatalogGroups.Count == 1 && catVm.CatalogGroups[0].TotalModelCount == 1,
+                "Catalog search filter must narrow both left master groups and right detail models.");
+        }
+        finally
+        {
+            try { Directory.Delete(tempCatData, recursive: true); } catch { }
+        }
     }
 
     private static void PumpDispatcher(DispatcherPriority priority)

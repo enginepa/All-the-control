@@ -89,7 +89,7 @@
               </StackPanel>
               <StackPanel Margin="0,0,16,0">
                 <TextBlock Text="{Binding L[settings.port], Mode=OneWay}" FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,4" />
-                <ui:TextBox Width="85" Text="{Binding GatewayPort, UpdateSourceTrigger=PropertyChanged}" />
+                <ui:TextBox Width="85" Text="{Binding GatewayPortText, UpdateSourceTrigger=PropertyChanged}" />
               </StackPanel>
               <StackPanel VerticalAlignment="Bottom" Margin="0,0,12,4">
                 <ui:ToggleSwitch IsChecked="{Binding AllowLoopbackWithoutToken, Mode=TwoWay}"
@@ -98,6 +98,14 @@
               </StackPanel>
             </WrapPanel>
           </DockPanel>
+
+          <ui:InfoBar Title="监听配置未生效"
+                      Message="{Binding GatewayErrorMessage, Mode=OneWay}"
+                      Severity="Error"
+                      IsClosable="False"
+                      IsOpen="{Binding HasGatewayError, Mode=OneWay}"
+                      Visibility="{Binding HasGatewayError, Converter={StaticResource BoolToVis}}"
+                      Margin="0,0,0,12" />
 
           <Border BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
             <WrapPanel VerticalAlignment="Center">
@@ -116,7 +124,7 @@
 
       <!-- Ignored Endpoints -->
       <TextBlock Text="{Binding L[settings.ignored_title], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
-      <ui:Card Padding="14">
+      <ui:Card Padding="14" Margin="0,0,0,16">
         <StackPanel>
           <TextBlock Text="{Binding L[settings.ignored_empty], Mode=OneWay}"
                      FontSize="12"
@@ -138,6 +146,22 @@
           </ItemsControl>
         </StackPanel>
       </ui:Card>
+
+      <!-- Advanced / Developer Diagnostics -->
+      <TextBlock Text="{Binding L[settings.dev_section], Mode=OneWay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+      <ui:CardControl Icon="{ui:SymbolIcon DeveloperBoard24}" Margin="0,0,0,12">
+        <ui:CardControl.Header>
+          <StackPanel>
+            <TextBlock Text="{Binding L[settings.dev_instances_title], Mode=OneWay}" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding L[settings.dev_instances_desc], Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding InstancesSummaryText, Mode=OneWay}" FontSize="11" FontFamily="Consolas" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,3,0,0" />
+          </StackPanel>
+        </ui:CardControl.Header>
+        <ui:Button Content="{Binding L[settings.dev_instances_open], Mode=OneWay}"
+                   Icon="{ui:SymbolIcon Open24}"
+                   Appearance="Secondary"
+                   Command="{Binding OpenInstancesMonitorCommand}" />
+      </ui:CardControl>
     </StackPanel>
   </ScrollViewer>
 </Page>

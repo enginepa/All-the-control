@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 
@@ -50,19 +51,29 @@ public sealed class RelayCommand : ICommand
 
 public sealed class AsyncRelayCommand : ICommand
 {
+    public static Action<Exception>? GlobalExceptionHandler { get; set; }
+
     private readonly Func<object?, Task> _executeAsync;
     private readonly Func<object?, bool>? _canExecute;
+    private readonly Action<Exception>? _onException;
     private bool _isRunning;
 
-    public AsyncRelayCommand(Func<Task> executeAsync, Func<bool>? canExecute = null)
-        : this(_ => executeAsync(), canExecute is null ? null : _ => canExecute())
+    public AsyncRelayCommand(
+        Func<Task> executeAsync,
+        Func<bool>? canExecute = null,
+        Action<Exception>? onException = null)
+        : this(_ => executeAsync(), canExecute is null ? null : _ => canExecute(), onException)
     {
     }
 
-    public AsyncRelayCommand(Func<object?, Task> executeAsync, Func<object?, bool>? canExecute = null)
+    public AsyncRelayCommand(
+        Func<object?, Task> executeAsync,
+        Func<object?, bool>? canExecute = null,
+        Action<Exception>? onException = null)
     {
         _executeAsync = executeAsync;
         _canExecute = canExecute;
+        _onException = onException;
     }
 
     public event EventHandler? CanExecuteChanged;
@@ -72,6 +83,11 @@ public sealed class AsyncRelayCommand : ICommand
     public bool CanExecute(object? parameter) => !_isRunning && (_canExecute?.Invoke(parameter) ?? true);
 
     public async void Execute(object? parameter)
+    {
+        await ExecuteAsync(parameter);
+    }
+
+    public async Task ExecuteAsync(object? parameter = null)
     {
         if (!CanExecute(parameter))
         {
@@ -83,11 +99,41 @@ public sealed class AsyncRelayCommand : ICommand
         {
             await _executeAsync(parameter);
         }
+        catch (OperationCanceledException)
+        {
+            // Ignore intentional command cancellation.
+        }
+        catch (Exception ex)
+        {
+            HandleException(ex);
+        }
         finally
         {
             _isRunning = false;
             RaiseCanExecuteChanged();
         }
+    }
+
+    private void HandleException(Exception ex)
+    {
+        try
+        {
+            if (_onException is not null)
+            {
+                _onException(ex);
+                return;
+            }
+            if (GlobalExceptionHandler is not null)
+            {
+                GlobalExceptionHandler(ex);
+                return;
+            }
+        }
+        catch (Exception handlerEx)
+        {
+            Trace.WriteLine($"[AsyncRelayCommand] Exception handler failed: {handlerEx}");
+        }
+        Trace.WriteLine($"[AsyncRelayCommand] Unhandled command exception: {ex}");
     }
 
     public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);

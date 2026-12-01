@@ -19,6 +19,7 @@
                    Margin="0,4,0,0" />
       </StackPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+        <ui:Button Content="{Binding L[instances.back_settings], Mode=OneWay}" Icon="{ui:SymbolIcon ArrowLeft24}" Appearance="Secondary" Command="{Binding BackToSettingsCommand}" Margin="0,0,10,0" />
         <ui:Button Content="{Binding L[instances.start], Mode=OneWay}" Icon="{ui:SymbolIcon Play24}" Appearance="Primary" Command="{Binding StartInstanceCommand}" Margin="0,0,8,0" />
         <ui:Button Content="{Binding L[instances.stop], Mode=OneWay}" Icon="{ui:SymbolIcon Stop24}" Appearance="Danger" Command="{Binding StopInstanceCommand}" Margin="0,0,8,0" />
         <ui:Button Content="{Binding L[instances.restart], Mode=OneWay}" Icon="{ui:SymbolIcon ArrowSync24}" Appearance="Secondary" Command="{Binding RestartInstanceCommand}" />

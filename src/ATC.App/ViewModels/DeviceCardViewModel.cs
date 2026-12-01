@@ -95,6 +95,8 @@ public sealed class DeviceCardViewModel : ObservableObject
     private readonly Action<DeviceCardViewModel> _selectAction;
 
     private bool _isRefreshing;
+    private string? _groupId;
+    private string _groupName = string.Empty;
 
     public LogicalDevice Model { get; private set; }
 
@@ -106,6 +108,25 @@ public sealed class DeviceCardViewModel : ObservableObject
     public string ActiveTransportText => Model.ActiveTransport.ToProtocolString();
     public bool IsOnline => Model.IsOnline && !Model.IsManuallyDisconnected;
     public bool IsDisconnected => Model.IsManuallyDisconnected;
+    public int EndpointCount => Model.Endpoints.Count;
+    public bool CanSplit => Model.Endpoints.Count > 1;
+    public string? GroupId
+    {
+        get => _groupId;
+        private set => SetField(ref _groupId, value);
+    }
+    public string GroupName
+    {
+        get => _groupName;
+        private set
+        {
+            if (SetField(ref _groupName, value))
+            {
+                OnPropertyChanged(nameof(HasGroup));
+            }
+        }
+    }
+    public bool HasGroup => !string.IsNullOrWhiteSpace(_groupName);
     public int BatteryPercent => Model.LastTelemetry?.BatteryPercent ?? 0;
     public bool HasBattery => Model.LastTelemetry?.BatteryPercent.HasValue ?? false;
     public string BatterySummary => HasBattery
@@ -186,6 +207,12 @@ public sealed class DeviceCardViewModel : ObservableObject
         DeleteCommand = new AsyncRelayCommand(() => _deleteAsync(LogicalDeviceId, false));
         DeleteAndIgnoreCommand = new AsyncRelayCommand(() => _deleteAsync(LogicalDeviceId, true));
         SelectCommand = new RelayCommand(() => _selectAction(this));
+    }
+
+    public void SetGroupInfo(string? groupId, string? groupName)
+    {
+        GroupId = string.IsNullOrWhiteSpace(groupId) ? null : groupId;
+        GroupName = groupName ?? string.Empty;
     }
 
     public void UpdateModel(LogicalDevice model)

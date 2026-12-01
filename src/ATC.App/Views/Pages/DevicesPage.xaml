@@ -12,10 +12,12 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <DockPanel Grid.Row="0" Margin="0,0,0,16">
+    <!-- Page Header -->
+    <DockPanel Grid.Row="0" Margin="0,0,0,14">
       <StackPanel DockPanel.Dock="Left">
         <TextBlock Text="{Binding L[devices.title], Mode=OneWay}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
         <TextBlock Text="{Binding L[devices.subtitle], Mode=OneWay}"
@@ -42,17 +44,31 @@
       </StackPanel>
     </DockPanel>
 
-    <ui:InfoBar Grid.Row="1"
-                Title="{Binding L[devices.empty_title], Mode=OneWay}"
-                Message="{Binding L[devices.empty_msg], Mode=OneWay}"
-                Severity="Informational"
-                IsClosable="False"
-                IsOpen="{Binding HasNoDevices, Mode=OneWay}"
-                Visibility="{Binding HasNoDevices, Converter={StaticResource BoolToVis}}"
-                Margin="0,0,0,14" />
+    <!-- Custom Device Group Tabs Bar -->
+    <DockPanel Grid.Row="1" Margin="0,0,0,14">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+        <ui:Button Content="{Binding L[devices.group_new], Mode=OneWay}"
+                   Icon="{ui:SymbolIcon Add24}"
+                   Appearance="Secondary"
+                   Padding="10,5"
+                   Click="OnCreateGroupClicked" />
+        <ui:Button Content="{Binding L[devices.group_rename], Mode=OneWay}"
+                   Icon="{ui:SymbolIcon Edit24}"
+                   Appearance="Secondary"
+                   Padding="10,5"
+                   Margin="6,0,0,0"
+                   Click="OnRenameGroupClicked"
+                   Visibility="{Binding CanManageSelectedGroup, Converter={StaticResource BoolToVis}}" />
+        <ui:Button Content="{Binding L[devices.group_delete], Mode=OneWay}"
+                   Icon="{ui:SymbolIcon Delete24}"
+                   Appearance="Danger"
+                   Padding="10,5"
+                   Margin="6,0,0,0"
+                   Click="OnDeleteGroupClicked"
+                   Visibility="{Binding CanManageSelectedGroup, Converter={StaticResource BoolToVis}}" />
+      </StackPanel>
 
-    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-      <ItemsControl ItemsSource="{Binding Devices}">
+      <ItemsControl ItemsSource="{Binding DeviceGroups}">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
             <WrapPanel Orientation="Horizontal" />
@@ -60,25 +76,86 @@
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <ui:Card Width="365" Margin="0,0,14,14" Padding="16">
+            <ui:Button Content="{Binding DisplayLabel}"
+                       Appearance="{Binding ButtonAppearance}"
+                       Command="{Binding SelectCommand}"
+                       Padding="12,5"
+                       Margin="0,0,6,4" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </DockPanel>
+
+    <!-- Empty State Notices -->
+    <StackPanel Grid.Row="2">
+      <ui:InfoBar Title="{Binding L[devices.empty_title], Mode=OneWay}"
+                  Message="{Binding L[devices.empty_msg], Mode=OneWay}"
+                  Severity="Informational"
+                  IsClosable="False"
+                  IsOpen="{Binding HasNoDevices, Mode=OneWay}"
+                  Visibility="{Binding HasNoDevices, Converter={StaticResource BoolToVis}}"
+                  Margin="0,0,0,14" />
+
+      <ui:InfoBar Title="{Binding L[devices.group_empty_title], Mode=OneWay}"
+                  Message="{Binding L[devices.group_empty_msg], Mode=OneWay}"
+                  Severity="Informational"
+                  IsClosable="False"
+                  IsOpen="{Binding IsEmptyCustomGroup, Mode=OneWay}"
+                  Visibility="{Binding IsEmptyCustomGroup, Converter={StaticResource BoolToVis}}"
+                  Margin="0,0,0,14" />
+    </StackPanel>
+
+    <!-- Streamlined Device Cards Grid -->
+    <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+      <ItemsControl ItemsSource="{Binding FilteredDevices}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <WrapPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <ui:Card Width="368" Margin="0,0,14,14" Padding="16">
               <StackPanel>
-                <DockPanel Margin="0,0,0,6">
-                  <Border DockPanel.Dock="Right"
-                          CornerRadius="6"
-                          Padding="9,3"
-                          Background="{DynamicResource ControlFillColorSecondaryBrush}"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusText}"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                  </Border>
+                <!-- Card Header: Name + Status Pill + Overflow ··· Menu -->
+                <DockPanel Margin="0,0,0,8">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                    <Border CornerRadius="6"
+                            Padding="9,3"
+                            Margin="0,0,4,0"
+                            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="{Binding StatusText}"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    </Border>
+                    <ui:Button Icon="{ui:SymbolIcon MoreHorizontal24}"
+                               Appearance="Transparent"
+                               Padding="6,4"
+                               ToolTip="{Binding DataContext.L[devices.menu_more], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                               Tag="{Binding}"
+                               Click="OnCardMoreClicked" />
+                  </StackPanel>
+
                   <StackPanel Margin="0,0,8,0">
-                    <TextBlock Text="{Binding DisplayName}"
-                               FontSize="16"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               TextTrimming="CharacterEllipsis" />
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding DisplayName}"
+                                 FontSize="16"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                 TextTrimming="CharacterEllipsis"
+                                 Margin="0,0,6,0" />
+                      <Border CornerRadius="4"
+                              Padding="6,1"
+                              VerticalAlignment="Center"
+                              Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                              Visibility="{Binding HasGroup, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding GroupName}"
+                                   FontSize="10"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                      </Border>
+                    </WrapPanel>
                     <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,2,0,0">
                       <Run Text="{Binding PluginId, Mode=OneWay}" />
                       <Run Text=" · " />
@@ -87,18 +164,24 @@
                   </StackPanel>
                 </DockPanel>
 
-                <TextBlock Text="{Binding ChannelsSummary}"
-                           FontSize="12"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,4,0,10" />
+                <!-- Active Channels Summary Pill -->
+                <Border CornerRadius="6"
+                        Padding="10,6"
+                        Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                        Margin="0,0,0,10">
+                  <TextBlock Text="{Binding ChannelsSummary}"
+                             FontSize="12"
+                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                             TextWrapping="Wrap" />
+                </Border>
 
+                <!-- Battery & Last Refreshed -->
                 <ProgressBar Minimum="0"
                              Maximum="100"
                              Value="{Binding BatteryPercent, Mode=OneWay}"
                              Height="6"
                              Margin="0,0,0,6" />
-                <DockPanel Margin="0,0,0,10">
+                <DockPanel Margin="0,0,0,12">
                   <TextBlock Text="{Binding BatterySummary}" FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                   <TextBlock DockPanel.Dock="Right"
                              Text="{Binding LastRefreshedText}"
@@ -107,56 +190,35 @@
                              HorizontalAlignment="Right" />
                 </DockPanel>
 
-                <DockPanel Margin="0,0,0,10">
-                  <TextBlock Text="{Binding DataContext.L[devices.preferred_transport], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                             FontSize="12"
-                             VerticalAlignment="Center"
-                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                             Margin="0,0,10,0" />
-                  <ComboBox ItemsSource="{Binding DataContext.TransportPreferences, RelativeSource={RelativeSource AncestorType=Page}}"
-                            SelectedItem="{Binding PreferredTransport, Mode=TwoWay}"
-                            HorizontalAlignment="Stretch" />
-                </DockPanel>
-
+                <!-- Conflict Warning -->
                 <ui:InfoBar Title="{Binding DataContext.L[devices.conflict_title], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
                             Message="{Binding ConflictsText}"
                             Severity="Warning"
                             IsClosable="False"
                             IsOpen="{Binding HasConflicts, Mode=OneWay}"
                             Visibility="{Binding HasConflicts, Converter={StaticResource BoolToVis}}"
-                            Margin="0,0,0,10" />
+                            Margin="0,0,0,12" />
 
-                <WrapPanel Margin="0,2,0,0">
-                  <ui:Button Content="{Binding RefreshButtonLabel}"
-                             Icon="{ui:SymbolIcon ArrowSync24}"
-                             Appearance="Primary"
-                             Command="{Binding RefreshCommand}"
-                             Margin="0,0,6,6" />
-                  <ui:Button Content="{Binding DataContext.L[devices.btn_control], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
+                <!-- Streamlined Primary Actions Only (Enter Control / Refresh) -->
+                <Grid Margin="0,2,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <ui:Button Grid.Column="0"
+                             Content="{Binding DataContext.L[devices.btn_control], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
                              Icon="{ui:SymbolIcon Options24}"
-                             Appearance="Secondary"
+                             Appearance="Primary"
                              Command="{Binding SelectCommand}"
-                             Margin="0,0,6,6" />
-                  <ui:Button Content="{Binding DataContext.L[devices.btn_disconnect], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                             Icon="{ui:SymbolIcon PlugDisconnected24}"
+                             HorizontalAlignment="Stretch" />
+                  <ui:Button Grid.Column="2"
+                             Content="{Binding RefreshButtonLabel}"
+                             Icon="{ui:SymbolIcon ArrowSync24}"
                              Appearance="Secondary"
-                             Command="{Binding DisconnectCommand}"
-                             Margin="0,0,6,6" />
-                  <ui:Button Content="{Binding DataContext.L[devices.btn_reconnect], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                             Icon="{ui:SymbolIcon PlugConnected24}"
-                             Appearance="Secondary"
-                             Command="{Binding ReconnectCommand}"
-                             Margin="0,0,6,6" />
-                  <ui:Button Content="{Binding DataContext.L[devices.btn_delete], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                             Icon="{ui:SymbolIcon Delete24}"
-                             Appearance="Danger"
-                             Command="{Binding DeleteCommand}"
-                             Margin="0,0,6,6" />
-                  <ui:Button Content="{Binding DataContext.L[devices.btn_delete_ignore], RelativeSource={RelativeSource AncestorType=Page}, Mode=OneWay}"
-                             Appearance="Danger"
-                             Command="{Binding DeleteAndIgnoreCommand}"
-                             Margin="0,0,0,6" />
-                </WrapPanel>
+                             Command="{Binding RefreshCommand}"
+                             MinWidth="96" />
+                </Grid>
               </StackPanel>
             </ui:Card>
           </DataTemplate>

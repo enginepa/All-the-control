@@ -77,10 +77,6 @@
                                TargetPageTag="catalog"
                                TargetPageType="{x:Type pages:SupportedDevicesPage}"
                                Icon="{ui:SymbolIcon AppsListDetail24}" />
-        <ui:NavigationViewItem Content="{Binding L[nav.instances], Mode=OneWay}"
-                               TargetPageTag="instances"
-                               TargetPageType="{x:Type pages:InstancesPage}"
-                               Icon="{ui:SymbolIcon DeveloperBoard24}" />
         <ui:NavigationViewItem Content="{Binding L[nav.automation], Mode=OneWay}"
                                TargetPageTag="automation"
                                TargetPageType="{x:Type pages:AutomationPage}"

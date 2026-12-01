@@ -11,11 +11,11 @@
   <Grid Margin="24,18,24,20">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
-      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <DockPanel Grid.Row="0" Margin="0,0,0,14">
+    <!-- Page Header -->
+    <DockPanel Grid.Row="0" Margin="0,0,0,16">
       <StackPanel DockPanel.Dock="Left">
         <TextBlock Text="{Binding L[catalog.title], Mode=OneWay}" FontSize="26" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
         <TextBlock Text="{Binding PluginCountSummary}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
@@ -29,85 +29,287 @@
                  VerticalAlignment="Center" />
     </DockPanel>
 
-    <ui:TextBox Grid.Row="1"
-                Icon="{ui:SymbolIcon Search24}"
-                PlaceholderText="{Binding L[catalog.search_placeholder], Mode=OneWay}"
-                ClearButtonEnabled="True"
-                Text="{Binding CatalogSearchText, UpdateSourceTrigger=PropertyChanged}"
-                Margin="0,0,0,14" />
+    <!-- Master-Detail Split Layout -->
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="290" />
+        <ColumnDefinition Width="16" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
 
-    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-      <ItemsControl ItemsSource="{Binding FilteredSupportedDevices}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <WrapPanel Orientation="Horizontal" />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <ui:Card Width="365" Margin="0,0,14,14" Padding="16">
-              <StackPanel>
-                <DockPanel Margin="0,0,0,6">
-                  <Border DockPanel.Dock="Right"
-                          CornerRadius="6"
-                          Padding="8,3"
-                          Background="{DynamicResource ControlFillColorSecondaryBrush}"
-                          VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Arch}"
-                               FontSize="11"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                  </Border>
-                  <StackPanel Margin="0,0,8,0">
-                    <TextBlock Text="{Binding DeviceName}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" Margin="0,2,0,0">
-                      <Run Text="{Binding PluginId, Mode=OneWay}" />
-                      <Run Text=" / " />
-                      <Run Text="{Binding ProfileId, Mode=OneWay}" />
-                    </TextBlock>
-                  </StackPanel>
-                </DockPanel>
+      <!-- Left Master List (Brand / Plugin Switch + Search) -->
+      <ui:Card Grid.Column="0"
+               Padding="12"
+               VerticalAlignment="Stretch"
+               VerticalContentAlignment="Stretch">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
 
-                <TextBlock Text="{Binding Description}"
-                           FontSize="12"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Margin="0,4,0,8" />
+          <!-- Brand vs Plugin Segmented Switch -->
+          <UniformGrid Grid.Row="0" Columns="2" Margin="0,0,0,10">
+            <ui:Button Content="{Binding L[catalog.mode_brand], Mode=OneWay}"
+                       Appearance="{Binding CatalogBrandModeAppearance}"
+                       Command="{Binding SetCatalogByBrandCommand}"
+                       HorizontalAlignment="Stretch"
+                       Margin="0,0,4,0" />
+            <ui:Button Content="{Binding L[catalog.mode_plugin], Mode=OneWay}"
+                       Appearance="{Binding CatalogPluginModeAppearance}"
+                       Command="{Binding SetCatalogByPluginCommand}"
+                       HorizontalAlignment="Stretch"
+                       Margin="4,0,0,0" />
+          </UniformGrid>
 
-                <Border CornerRadius="6"
-                        Padding="10,8"
-                        Background="{DynamicResource ControlFillColorTertiaryBrush}"
-                        Margin="0,0,0,8">
-                  <StackPanel>
-                    <TextBlock Text="{Binding MatchSummary}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock Text="{Binding SpecsSummary}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
-                  </StackPanel>
+          <!-- Search Filter -->
+          <ui:TextBox Grid.Row="1"
+                      Icon="{ui:SymbolIcon Search24}"
+                      PlaceholderText="搜索型号、品牌、插件或 VID..."
+                      ClearButtonEnabled="True"
+                      Text="{Binding CatalogSearchText, UpdateSourceTrigger=PropertyChanged}"
+                      Margin="0,0,0,10" />
+
+          <!-- Master Group List (Win11 Fluent Accent-Pill Selection) -->
+          <ListBox Grid.Row="2"
+                   ItemsSource="{Binding CatalogGroups}"
+                   SelectedItem="{Binding SelectedCatalogGroup, Mode=TwoWay}"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   HorizontalContentAlignment="Stretch"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="0,2" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border x:Name="ItemBorder"
+                              CornerRadius="6"
+                              Background="Transparent"
+                              BorderBrush="Transparent"
+                              BorderThickness="1">
+                        <Grid>
+                          <Border x:Name="AccentBar"
+                                  Width="3"
+                                  Height="20"
+                                  CornerRadius="1.5"
+                                  HorizontalAlignment="Left"
+                                  VerticalAlignment="Center"
+                                  Margin="2,0,0,0"
+                                  Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                  Visibility="Collapsed" />
+                          <ContentPresenter />
+                        </Grid>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                          <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                          <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+                          <Setter TargetName="AccentBar" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Border Padding="12,9" CornerRadius="6">
+                  <DockPanel>
+                    <Border DockPanel.Dock="Right"
+                            CornerRadius="10"
+                            Padding="8,2"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                      <TextBlock Text="{Binding BadgeText}"
+                                 FontSize="11"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    </Border>
+                    <StackPanel>
+                      <TextBlock Text="{Binding Title}"
+                                 FontSize="14"
+                                 FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis"
+                                 Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                      <TextBlock Text="{Binding Subtitle}"
+                                 FontSize="11"
+                                 TextTrimming="CharacterEllipsis"
+                                 Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                 Margin="0,2,0,0" />
+                    </StackPanel>
+                  </DockPanel>
                 </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </ui:Card>
 
-                <TextBlock Text="{Binding CapabilitiesSummary}"
-                           FontSize="11"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+      <!-- Right Detail Pane -->
+      <Grid Grid.Column="2">
+        <ui:Card Padding="24"
+                 VerticalAlignment="Top"
+                 Visibility="{Binding HasNoSelectedCatalogGroup, Converter={StaticResource BoolToVis}}">
+          <TextBlock Text="{Binding L[catalog.empty_selection], Mode=OneWay}"
+                     FontSize="13"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                     TextWrapping="Wrap" />
+        </ui:Card>
 
-                <ItemsControl ItemsSource="{Binding PluginWindows}"
-                              Margin="0,10,0,0"
-                              Visibility="{Binding HasPluginWindows, Converter={StaticResource BoolToVis}}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <ui:Button Content="{Binding Title}"
-                                 ToolTip="{Binding Description}"
-                                 Icon="{ui:SymbolIcon Options24}"
-                                 Appearance="Primary"
-                                 Command="{Binding OpenCommand}"
-                                 HorizontalAlignment="Left" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding HasSelectedCatalogGroup, Converter={StaticResource BoolToVis}}">
+          <StackPanel DataContext="{Binding SelectedCatalogGroup}">
+            <!-- Selected Brand/Plugin Summary Header -->
+            <DockPanel Margin="0,0,0,14">
+              <StackPanel>
+                <TextBlock Text="{Binding Title}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock Text="{Binding DetailSummary}"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Margin="0,3,0,0" />
               </StackPanel>
-            </ui:Card>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </ScrollViewer>
+            </DockPanel>
+
+            <!-- Plugin Sections (1 per plugin under the selected brand, or the single selected plugin) -->
+            <ItemsControl ItemsSource="{Binding Plugins}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,0,0,18">
+                    <!-- Unified Plugin Banner + Single Extension Window Entry -->
+                    <ui:Card Padding="16" Margin="0,0,0,12">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                          <Border DockPanel.Dock="Right"
+                                  CornerRadius="6"
+                                  Padding="9,3"
+                                  VerticalAlignment="Center"
+                                  Background="{DynamicResource ControlFillColorSecondaryBrush}">
+                            <TextBlock Text="{Binding Arch}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                          </Border>
+                          <StackPanel Margin="0,0,10,0">
+                            <TextBlock Text="{Binding PluginName}"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="{Binding MetaLine}"
+                                       FontSize="11"
+                                       FontFamily="Consolas"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                       Margin="0,2,0,0" />
+                          </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="{Binding Description}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Margin="0,2,0,0" />
+
+                        <!-- Unified Plugin Extension Windows (Rendered Once Per Plugin) -->
+                        <ItemsControl ItemsSource="{Binding PluginWindows}"
+                                      Margin="0,12,0,0"
+                                      Visibility="{Binding HasPluginWindows, Converter={StaticResource BoolToVis}}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <ui:Button Content="{Binding Title}"
+                                         ToolTip="{Binding Description}"
+                                         Icon="{ui:SymbolIcon PlugConnected24}"
+                                         Appearance="Primary"
+                                         Command="{Binding OpenCommand}"
+                                         Margin="0,0,8,0" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </ui:Card>
+
+                    <!-- Models Under This Plugin -->
+                    <ItemsControl ItemsSource="{Binding Models}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <ui:Card Width="340" Margin="0,0,12,12" Padding="14">
+                            <StackPanel>
+                              <DockPanel Margin="0,0,0,4">
+                                <TextBlock DockPanel.Dock="Right"
+                                           Text="{Binding ProfileId}"
+                                           FontSize="11"
+                                           FontFamily="Consolas"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="{Binding DeviceName}"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,0,8,0"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                              </DockPanel>
+
+                              <TextBlock Text="{Binding Description}"
+                                         FontSize="12"
+                                         TextWrapping="Wrap"
+                                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                         Margin="0,2,0,8" />
+
+                              <Border CornerRadius="6"
+                                      Padding="10,7"
+                                      Background="{DynamicResource ControlFillColorTertiaryBrush}"
+                                      Margin="0,0,0,8">
+                                <StackPanel>
+                                  <TextBlock Text="{Binding MatchSummary}"
+                                             FontSize="11"
+                                             TextWrapping="Wrap"
+                                             Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                  <TextBlock Text="{Binding SpecsSummary}"
+                                             FontSize="11"
+                                             TextWrapping="Wrap"
+                                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                             Margin="0,3,0,0" />
+                                </StackPanel>
+                              </Border>
+
+                              <TextBlock Text="{Binding CapabilitiesSummary}"
+                                         FontSize="11"
+                                         TextWrapping="Wrap"
+                                         Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            </StackPanel>
+                          </ui:Card>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
   </Grid>
 </Page>

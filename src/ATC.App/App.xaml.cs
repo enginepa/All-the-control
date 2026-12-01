@@ -1,5 +1,9 @@
+using System.IO;
+using System.Text;
 using System.Windows;
+using System.Windows.Threading;
 using ATC.App.Services;
+using ATC.App.ViewModels;
 using ATC.App.Views;
 using ATC.Core;
 using ATC.Core.Paths;
@@ -16,6 +20,8 @@ public partial class App : System.Windows.Application
     private LocalizationService? _localization;
     private TrayService? _tray;
     private PowerCountdownWindow? _countdownWindow;
+    private string? _logFilePath;
+    private int _showingErrorDialog;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -23,6 +29,9 @@ public partial class App : System.Windows.Application
 
         var paths = new PortablePaths();
         paths.EnsureDirectories();
+        _logFilePath = Path.Combine(paths.LogsDirectory, "app.log");
+
+        RegisterGlobalExceptionHandlers();
 
         _singleInstance = SingleInstanceMutex.TryAcquire(paths.BaseDirectory);
         if (!_singleInstance.Acquired)
@@ -69,7 +78,92 @@ public partial class App : System.Windows.Application
         }
         catch (Exception ex)
         {
+            LogException("Startup", ex);
             _tray?.ShowBalloon("All The Control", $"后台服务启动异常: {ex.Message}", isWarning: true);
+        }
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        AppDomain.CurrentDomain.UnhandledException += OnCurrentDomainUnhandledException;
+        AsyncRelayCommand.GlobalExceptionHandler = ex => HandleUiException("AsyncCommand", ex);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        e.Handled = true;
+        HandleUiException("DispatcherUnhandledException", e.Exception);
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        LogException("UnobservedTaskException", e.Exception);
+        e.SetObserved();
+    }
+
+    private void OnCurrentDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+        {
+            LogException("AppDomainUnhandledException", ex);
+        }
+    }
+
+    private void HandleUiException(string source, Exception ex)
+    {
+        LogException(source, ex);
+        var message = $"操作未完成：{ex.Message}";
+
+        if (_tray is { IsRegistered: true })
+        {
+            _tray.ShowBalloon("All The Control", message, isWarning: true);
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _showingErrorDialog, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    System.Windows.MessageBox.Show(
+                        message,
+                        "All The Control",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _showingErrorDialog, 0);
+                }
+            });
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _showingErrorDialog, 0);
+        }
+    }
+
+    private void LogException(string source, Exception ex)
+    {
+        if (string.IsNullOrWhiteSpace(_logFilePath)) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(_logFilePath);
+            if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+            var line = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [ERROR] [{source}] {ex}{Environment.NewLine}";
+            File.AppendAllText(_logFilePath, line, Encoding.UTF8);
+        }
+        catch
+        {
+            // Never throw from error logging.
         }
     }
 
@@ -98,6 +192,11 @@ public partial class App : System.Windows.Application
 
     private async Task ShutdownAppAsync()
     {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        AppDomain.CurrentDomain.UnhandledException -= OnCurrentDomainUnhandledException;
+        AsyncRelayCommand.GlobalExceptionHandler = null;
+
         _tray?.Dispose();
         _tray = null;
         if (_engine is not null)

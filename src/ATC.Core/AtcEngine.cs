@@ -51,8 +51,14 @@ public sealed class AtcEngine : IAsyncDisposable
         PowerExecutor = new SystemPowerExecutor { DryRun = dryRunPower };
         Automation = new AutomationEngine(Database, PowerExecutor);
 
-        var bindAddr = Database.GetSetting("ws_bind_address") ?? "127.0.0.1";
-        var port = overrideGatewayPort ?? (int.TryParse(Database.GetSetting("ws_port"), out var p) ? p : 17650);
+        var rawBindAddr = Database.GetSetting("ws_bind_address") ?? "127.0.0.1";
+        var rawPort = overrideGatewayPort ?? (int.TryParse(Database.GetSetting("ws_port"), out var p) ? p : 17650);
+        if (!WebSocketGateway.TryValidateEndpoint(rawBindAddr, rawPort, out _, out var bindAddr, out _, allowEphemeralZero: overrideGatewayPort == 0))
+        {
+            bindAddr = "127.0.0.1";
+            rawPort = overrideGatewayPort ?? 17650;
+        }
+        var port = rawPort;
         var allowLoopback = bool.TryParse(Database.GetSetting("ws_allow_loopback_no_auth"), out var al) && al;
         var token = Database.GetOrCreateWsToken();
 
@@ -187,11 +193,17 @@ public sealed class AtcEngine : IAsyncDisposable
 
     public async Task UpdateGatewaySettingsAsync(string bindAddress, int port, bool allowLoopbackWithoutToken)
     {
-        Database.SetSetting("ws_bind_address", bindAddress);
+        if (!WebSocketGateway.TryValidateEndpoint(bindAddress, port, out _, out var normalizedAddr, out var err, allowEphemeralZero: false))
+        {
+            throw new ArgumentException(err ?? "无效的网关监听配置。");
+        }
+
+        await Gateway.RestartAsync(normalizedAddr, port, allowLoopbackWithoutToken, GatewayOptions.Token)
+            .ConfigureAwait(false);
+
+        Database.SetSetting("ws_bind_address", normalizedAddr);
         Database.SetSetting("ws_port", port.ToString());
         Database.SetSetting("ws_allow_loopback_no_auth", allowLoopbackWithoutToken.ToString());
-        await Gateway.RestartAsync(bindAddress, port, allowLoopbackWithoutToken, GatewayOptions.Token)
-            .ConfigureAwait(false);
     }
 
     public bool CancelPowerCountdown(string requestId) => PowerExecutor.CancelCountdown(requestId);

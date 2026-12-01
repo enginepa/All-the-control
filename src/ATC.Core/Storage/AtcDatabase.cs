@@ -5,6 +5,21 @@ using Microsoft.Data.Sqlite;
 
 namespace ATC.Core.Storage;
 
+public sealed class DeviceGroupRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public int SortOrder { get; set; }
+}
+
+public sealed class ManualEndpointMergeRecord
+{
+    public string EndpointKey { get; set; } = string.Empty;
+    public string TargetLogicalDeviceId { get; set; } = string.Empty;
+    public string? OriginalLogicalDeviceId { get; set; }
+    public string PluginId { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// Portable SQLite WAL store for LogicalDevices, ChannelEndpoints, IgnoredEndpoints,
 /// AutomationRules, Gateway Token, and UI Theme preferences.
@@ -123,7 +138,33 @@ public sealed class AtcDatabase : IDisposable
                     executed_utc TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS device_groups (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS device_group_members (
+                    logical_device_id TEXT PRIMARY KEY,
+                    group_id TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL,
+                    FOREIGN KEY (group_id)
+                        REFERENCES device_groups (id)
+                        ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS manual_endpoint_merges (
+                    endpoint_key TEXT PRIMARY KEY,
+                    target_logical_device_id TEXT NOT NULL,
+                    original_logical_device_id TEXT,
+                    plugin_id TEXT NOT NULL,
+                    merged_utc TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_endpoints_device ON channel_endpoints (logical_device_id);
+                CREATE INDEX IF NOT EXISTS idx_group_members_group ON device_group_members (group_id);
+                CREATE INDEX IF NOT EXISTS idx_manual_merges_target ON manual_endpoint_merges (target_logical_device_id);
                 """;
             cmd.ExecuteNonQuery();
         }
@@ -379,9 +420,196 @@ public sealed class AtcDatabase : IDisposable
         lock (_sync)
         {
             using var conn = OpenConnection();
+            using var tx = conn.BeginTransaction();
+            foreach (var sql in new[]
+            {
+                "DELETE FROM device_group_members WHERE logical_device_id = $id;",
+                "DELETE FROM manual_endpoint_merges WHERE target_logical_device_id = $id;",
+                "DELETE FROM devices WHERE logical_device_id = $id;",
+            })
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("$id", logicalDeviceId);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Custom Device Groups & Manual Endpoint Merge Mappings
+    // -----------------------------------------------------------------------
+
+    public List<DeviceGroupRecord> LoadDeviceGroups()
+    {
+        lock (_sync)
+        {
+            var list = new List<DeviceGroupRecord>();
+            using var conn = OpenConnection();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM devices WHERE logical_device_id = $id;";
-            cmd.Parameters.AddWithValue("$id", logicalDeviceId);
+            cmd.CommandText = "SELECT id, name, sort_order FROM device_groups ORDER BY sort_order ASC, created_utc ASC;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new DeviceGroupRecord
+                {
+                    Id = reader.GetString(0),
+                    Name = reader.GetString(1),
+                    SortOrder = reader.GetInt32(2),
+                });
+            }
+            return list;
+        }
+    }
+
+    public void UpsertDeviceGroup(DeviceGroupRecord group)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO device_groups (id, name, sort_order, created_utc)
+                VALUES ($id, $name, $ord, $ts)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    sort_order = excluded.sort_order;
+                """;
+            cmd.Parameters.AddWithValue("$id", group.Id);
+            cmd.Parameters.AddWithValue("$name", group.Name.Trim());
+            cmd.Parameters.AddWithValue("$ord", group.SortOrder);
+            cmd.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteDeviceGroup(string groupId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM device_groups WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", groupId);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public Dictionary<string, string> LoadDeviceGroupAssignments()
+    {
+        lock (_sync)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT logical_device_id, group_id FROM device_group_members;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                map[reader.GetString(0)] = reader.GetString(1);
+            }
+            return map;
+        }
+    }
+
+    public void SetDeviceGroup(string logicalDeviceId, string? groupId)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            if (string.IsNullOrWhiteSpace(groupId))
+            {
+                cmd.CommandText = "DELETE FROM device_group_members WHERE logical_device_id = $lid;";
+                cmd.Parameters.AddWithValue("$lid", logicalDeviceId);
+            }
+            else
+            {
+                cmd.CommandText = """
+                    INSERT INTO device_group_members (logical_device_id, group_id, updated_utc)
+                    VALUES ($lid, $gid, $ts)
+                    ON CONFLICT(logical_device_id) DO UPDATE SET
+                        group_id = excluded.group_id,
+                        updated_utc = excluded.updated_utc;
+                    """;
+                cmd.Parameters.AddWithValue("$lid", logicalDeviceId);
+                cmd.Parameters.AddWithValue("$gid", groupId);
+                cmd.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToString("O"));
+            }
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public Dictionary<string, ManualEndpointMergeRecord> LoadManualEndpointMerges()
+    {
+        lock (_sync)
+        {
+            var map = new Dictionary<string, ManualEndpointMergeRecord>(StringComparer.OrdinalIgnoreCase);
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT endpoint_key, target_logical_device_id, original_logical_device_id, plugin_id FROM manual_endpoint_merges;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var rec = new ManualEndpointMergeRecord
+                {
+                    EndpointKey = reader.GetString(0),
+                    TargetLogicalDeviceId = reader.GetString(1),
+                    OriginalLogicalDeviceId = reader.IsDBNull(2) ? null : reader.GetString(2),
+                    PluginId = reader.GetString(3),
+                };
+                map[rec.EndpointKey] = rec;
+            }
+            return map;
+        }
+    }
+
+    public void UpsertManualEndpointMerge(ManualEndpointMergeRecord record)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO manual_endpoint_merges (endpoint_key, target_logical_device_id, original_logical_device_id, plugin_id, merged_utc)
+                VALUES ($ek, $target, $orig, $pid, $ts)
+                ON CONFLICT(endpoint_key) DO UPDATE SET
+                    target_logical_device_id = excluded.target_logical_device_id,
+                    original_logical_device_id = COALESCE(excluded.original_logical_device_id, manual_endpoint_merges.original_logical_device_id),
+                    plugin_id = excluded.plugin_id,
+                    merged_utc = excluded.merged_utc;
+                """;
+            cmd.Parameters.AddWithValue("$ek", record.EndpointKey);
+            cmd.Parameters.AddWithValue("$target", record.TargetLogicalDeviceId);
+            cmd.Parameters.AddWithValue("$orig", (object?)record.OriginalLogicalDeviceId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$pid", record.PluginId);
+            cmd.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToString("O"));
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteManualEndpointMerge(string endpointKey)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM manual_endpoint_merges WHERE endpoint_key = $ek;";
+            cmd.Parameters.AddWithValue("$ek", endpointKey);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void DeleteChannelEndpoint(string endpointKey)
+    {
+        lock (_sync)
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM channel_endpoints WHERE endpoint_key = $ek;";
+            cmd.Parameters.AddWithValue("$ek", endpointKey);
             cmd.ExecuteNonQuery();
         }
     }

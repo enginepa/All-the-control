@@ -35,6 +35,7 @@ public sealed class DeviceBroker : IDisposable
     private readonly Win32HidEnumeratorProxy _hidProxy;
     private readonly WinRtBleScanner _bleScanner;
     private readonly ConcurrentDictionary<string, LogicalDevice> _devices = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ManualEndpointMergeRecord> _manualEndpointMerges = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _ignoredEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _reconcileLock = new(1, 1);
     private readonly ConcurrentDictionary<string, int> _bleMissCounts = new(StringComparer.OrdinalIgnoreCase);
@@ -76,6 +77,11 @@ public sealed class DeviceBroker : IDisposable
         foreach (var ep in _db.GetIgnoredEndpoints())
         {
             _ignoredEndpoints.Add(ep);
+        }
+
+        foreach (var kv in _db.LoadManualEndpointMerges())
+        {
+            _manualEndpointMerges[kv.Key] = kv.Value;
         }
 
         foreach (var dev in _db.LoadAllDevices())
@@ -580,6 +586,248 @@ public sealed class DeviceBroker : IDisposable
         }
     }
 
+    /// <summary>
+    /// Manually merges <paramref name="sourceLogicalId"/> into <paramref name="targetLogicalId"/>
+    /// (e.g. combining a mouse/keyboard's wired USB and 2.4G dongle cards into one multi-mode LogicalDevice)
+    /// and persists the endpoint-to-device mapping to SQLite.
+    /// </summary>
+    public async Task<LogicalDevice?> MergeLogicalDevicesAsync(
+        string sourceLogicalId,
+        string targetLogicalId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(sourceLogicalId) ||
+            string.IsNullOrWhiteSpace(targetLogicalId) ||
+            string.Equals(sourceLogicalId, targetLogicalId, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        LogicalDevice? target;
+        string? oldActiveEp;
+        string? newActiveEp = null;
+        bool transportSwitched = false;
+        bool stopSourceHost = false;
+
+        await _reconcileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_devices.TryGetValue(sourceLogicalId, out var source) ||
+                !_devices.TryGetValue(targetLogicalId, out target))
+            {
+                return null;
+            }
+            if (!source.PluginId.Equals(target.PluginId, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("仅支持合并同一插件下的设备通道。");
+            }
+
+            oldActiveEp = target.ActiveEndpointKey;
+            stopSourceHost = source.IsOnline;
+
+            foreach (var ep in source.Endpoints)
+            {
+                var existing = target.Endpoints.FirstOrDefault(e =>
+                    e.EndpointKey.Equals(ep.EndpointKey, StringComparison.OrdinalIgnoreCase));
+                if (existing is null)
+                {
+                    target.Endpoints.Add(ep);
+                }
+
+                var rec = new ManualEndpointMergeRecord
+                {
+                    EndpointKey = ep.EndpointKey,
+                    TargetLogicalDeviceId = target.LogicalDeviceId,
+                    OriginalLogicalDeviceId = source.LogicalDeviceId,
+                    PluginId = target.PluginId,
+                };
+                _manualEndpointMerges[ep.EndpointKey] = rec;
+                _db.UpsertManualEndpointMerge(rec);
+            }
+
+            foreach (var cfgKv in source.Config)
+            {
+                target.Config.TryAdd(cfgKv.Key, cfgKv.Value);
+            }
+
+            if (string.IsNullOrWhiteSpace(target.SerialNumber) && !string.IsNullOrWhiteSpace(source.SerialNumber))
+            {
+                target.SerialNumber = source.SerialNumber;
+            }
+            if (string.IsNullOrWhiteSpace(target.CanonicalUid) && !string.IsNullOrWhiteSpace(source.CanonicalUid))
+            {
+                target.CanonicalUid = source.CanonicalUid;
+            }
+            target.LastTelemetry ??= source.LastTelemetry;
+            target.LastSeenUtc = DateTimeOffset.UtcNow;
+
+            var winner = SelectWinningEndpoint(target);
+            if (winner is not null && !target.IsManuallyDisconnected)
+            {
+                target.IsOnline = target.IsOnline || source.IsOnline;
+                target.Status = target.IsOnline ? DeviceStatus.Online : DeviceStatus.Offline;
+                target.ActiveTransport = winner.Transport;
+                target.ActiveEndpointKey = winner.EndpointKey;
+                newActiveEp = winner.EndpointKey;
+                foreach (var ep in target.Endpoints)
+                {
+                    if (ep.EndpointKey.Equals(winner.EndpointKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ep.State = target.IsOnline ? EndpointState.Active : EndpointState.Lost;
+                    }
+                    else if (ep.State != EndpointState.Lost && ep.State != EndpointState.Disconnected)
+                    {
+                        ep.State = EndpointState.Standby;
+                    }
+                }
+                transportSwitched = target.IsOnline &&
+                                    !string.IsNullOrEmpty(oldActiveEp) &&
+                                    !string.Equals(oldActiveEp, newActiveEp, StringComparison.OrdinalIgnoreCase);
+            }
+
+            _devices.TryRemove(source.LogicalDeviceId, out _);
+            _db.DeleteDevice(source.LogicalDeviceId);
+            _db.UpsertLogicalDevice(target);
+        }
+        finally
+        {
+            _reconcileLock.Release();
+        }
+
+        if (stopSourceHost && OnDeviceShouldStopHostAsync is not null)
+        {
+            await OnDeviceShouldStopHostAsync(sourceLogicalId).ConfigureAwait(false);
+        }
+        if (transportSwitched && target is not null && OnDeviceTransportSwitchedAsync is not null)
+        {
+            await OnDeviceTransportSwitchedAsync(target, oldActiveEp, newActiveEp).ConfigureAwait(false);
+        }
+
+        DeviceRemoved?.Invoke(sourceLogicalId);
+        if (target is not null)
+        {
+            DeviceUpdated?.Invoke(target);
+        }
+        return target;
+    }
+
+    /// <summary>
+    /// Splits secondary (or specified) physical endpoints out of a multi-channel LogicalDevice
+    /// back into standalone LogicalDevices and removes their persisted manual merge mappings.
+    /// </summary>
+    public async Task<IReadOnlyList<LogicalDevice>> SplitLogicalDeviceAsync(
+        string logicalDeviceId,
+        string? endpointKeyToSplit = null,
+        CancellationToken ct = default)
+    {
+        var created = new List<LogicalDevice>();
+        LogicalDevice? primary = null;
+        var toActivate = new List<(LogicalDevice Device, PluginManifest Plugin)>();
+
+        await _reconcileLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!_devices.TryGetValue(logicalDeviceId, out primary) || primary.Endpoints.Count <= 1)
+            {
+                return created;
+            }
+
+            var endpointsToSplit = !string.IsNullOrWhiteSpace(endpointKeyToSplit)
+                ? primary.Endpoints.Where(e => e.EndpointKey.Equals(endpointKeyToSplit, StringComparison.OrdinalIgnoreCase)).ToList()
+                : primary.Endpoints.Where(e => !string.Equals(e.EndpointKey, primary.ActiveEndpointKey, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (endpointsToSplit.Count == 0 && primary.Endpoints.Count > 1)
+            {
+                endpointsToSplit.Add(primary.Endpoints[^1]);
+            }
+            if (endpointsToSplit.Count >= primary.Endpoints.Count)
+            {
+                endpointsToSplit.RemoveAt(0);
+            }
+
+            _catalog.Plugins.TryGetValue(primary.PluginId, out var plugin);
+            var now = DateTimeOffset.UtcNow;
+
+            foreach (var ep in endpointsToSplit)
+            {
+                primary.Endpoints.Remove(ep);
+                _db.DeleteChannelEndpoint(ep.EndpointKey);
+
+                string? savedOrigId = null;
+                if (_manualEndpointMerges.TryRemove(ep.EndpointKey, out var mergeRec))
+                {
+                    savedOrigId = mergeRec.OriginalLogicalDeviceId;
+                }
+                _db.DeleteManualEndpointMerge(ep.EndpointKey);
+
+                string newId = !string.IsNullOrWhiteSpace(savedOrigId) && !_devices.ContainsKey(savedOrigId)
+                    ? savedOrigId
+                    : $"{primary.PluginId}:split:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ep.EndpointKey)))[..12].ToLowerInvariant()}";
+
+                bool epOnline = ep.State is EndpointState.Active or EndpointState.Standby or EndpointState.Available;
+                ep.State = epOnline ? EndpointState.Active : EndpointState.Lost;
+
+                var splitDev = new LogicalDevice
+                {
+                    LogicalDeviceId = newId,
+                    PluginId = primary.PluginId,
+                    DeviceProfileId = primary.DeviceProfileId,
+                    DisplayName = primary.DisplayName,
+                    SerialNumber = ep.SerialNumber,
+                    ResourceLockKey = primary.ResourceLockKey,
+                    PreferredTransport = TransportPreference.Auto,
+                    ActiveTransport = ep.Transport,
+                    ActiveEndpointKey = ep.EndpointKey,
+                    IsOnline = epOnline,
+                    Status = epOnline ? DeviceStatus.Online : DeviceStatus.Offline,
+                    Config = new Dictionary<string, object?>(primary.Config),
+                    FirstSeenUtc = now,
+                    LastSeenUtc = now,
+                    Endpoints = [ep],
+                };
+                HydrateDeviceMetadata(splitDev);
+                _devices[splitDev.LogicalDeviceId] = splitDev;
+                _db.UpsertLogicalDevice(splitDev);
+                created.Add(splitDev);
+
+                if (epOnline && plugin is not null)
+                {
+                    toActivate.Add((splitDev, plugin));
+                }
+            }
+
+            var remainingWinner = SelectWinningEndpoint(primary);
+            if (remainingWinner is not null)
+            {
+                primary.ActiveTransport = remainingWinner.Transport;
+                primary.ActiveEndpointKey = remainingWinner.EndpointKey;
+            }
+            _db.UpsertLogicalDevice(primary);
+        }
+        finally
+        {
+            _reconcileLock.Release();
+        }
+
+        foreach (var (dev, pl) in toActivate)
+        {
+            if (OnDeviceBecameActiveAsync is not null)
+            {
+                await OnDeviceBecameActiveAsync(dev, pl).ConfigureAwait(false);
+            }
+        }
+
+        if (primary is not null)
+        {
+            DeviceUpdated?.Invoke(primary);
+        }
+        foreach (var dev in created)
+        {
+            DeviceUpdated?.Invoke(dev);
+        }
+        return created;
+    }
+
     public async Task<LogicalDevice?> SetPreferredTransportAsync(
         string logicalDeviceId,
         TransportPreference preference,
@@ -734,6 +982,10 @@ public sealed class DeviceBroker : IDisposable
                     }
                 }
             }
+            foreach (var kv in _manualEndpointMerges.Where(x => x.Value.TargetLogicalDeviceId.Equals(logicalDeviceId, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                _manualEndpointMerges.TryRemove(kv.Key, out _);
+            }
             _db.DeleteDevice(logicalDeviceId);
         }
         finally
@@ -874,6 +1126,13 @@ public sealed class DeviceBroker : IDisposable
 
     private string? ResolveExistingLogicalIdForEndpoint(DiscoveredEndpointCandidate cand)
     {
+        if (_manualEndpointMerges.TryGetValue(cand.Endpoint.EndpointKey, out var manual) &&
+            manual.PluginId.Equals(cand.Plugin.Id, StringComparison.OrdinalIgnoreCase) &&
+            _devices.ContainsKey(manual.TargetLogicalDeviceId))
+        {
+            return manual.TargetLogicalDeviceId;
+        }
+
         var match = _devices.Values.FirstOrDefault(d =>
             d.PluginId.Equals(cand.Plugin.Id, StringComparison.OrdinalIgnoreCase) &&
             d.Endpoints.Any(e => e.EndpointKey.Equals(cand.Endpoint.EndpointKey, StringComparison.OrdinalIgnoreCase)));

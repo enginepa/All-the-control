@@ -39,6 +39,11 @@ public partial class MainWindow : FluentWindow
         Closed += OnWindowClosed;
     }
 
+    public bool HasPrimaryNavItem(string pageTag) =>
+        RootNavigation.MenuItems
+            .OfType<NavigationViewItem>()
+            .Any(item => string.Equals(item.TargetPageTag, pageTag, StringComparison.OrdinalIgnoreCase));
+
     public bool NavigateTo(string pageTag)
     {
         _vm.CurrentPageTag = pageTag;

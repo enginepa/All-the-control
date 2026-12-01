@@ -222,20 +222,35 @@ internal static class UiCaptureRunner
                     WaitAndPump(300);
                     captures.Add(CaptureWindow(win, outputDir, "02_control_langtu_dark.png", "MainWindow:control(langtu:basic)", "dark", vm));
 
-                    // 3. Supported Devices Catalog (Dark)
+                    // 3. Supported Devices Catalog (Brand mode Dark & Light + Plugin mode Dark)
+                    vm.CatalogGroupingMode = CatalogGroupingMode.ByBrand;
                     win.NavigateTo("catalog");
                     WaitAndPump(450);
-                    captures.Add(CaptureWindow(win, outputDir, "03_catalog_dark.png", "MainWindow:catalog", "dark", vm));
+                    captures.Add(CaptureWindow(win, outputDir, "03_catalog_dark.png", "MainWindow:catalog(brand)", "dark", vm));
+
+                    vm.IsDarkTheme = false;
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "03_catalog_light.png", "MainWindow:catalog(brand)", "light", vm));
+
+                    vm.IsDarkTheme = true;
+                    vm.CatalogGroupingMode = CatalogGroupingMode.ByPlugin;
+                    WaitAndPump(350);
+                    captures.Add(CaptureWindow(win, outputDir, "03_catalog_plugin_dark.png", "MainWindow:catalog(plugin)", "dark", vm));
+                    vm.CatalogGroupingMode = CatalogGroupingMode.ByBrand;
 
                     // 4. Automation page (Dark)
                     win.NavigateTo("automation");
                     WaitAndPump(450);
                     captures.Add(CaptureWindow(win, outputDir, "04_automation_dark.png", "MainWindow:automation", "dark", vm));
 
-                    // 5. Settings page (Dark & Light)
+                    // 5. Settings page (Dark, Scrolled Bottom Dark, & Light)
                     win.NavigateTo("settings");
                     WaitAndPump(450);
                     captures.Add(CaptureWindow(win, outputDir, "05_settings_dark.png", "MainWindow:settings", "dark", vm));
+
+                    ScrollFirstPageScrollViewerToBottom(win);
+                    WaitAndPump(250);
+                    captures.Add(CaptureWindow(win, outputDir, "05_settings_dev_dark.png", "MainWindow:settings(dev)", "dark", vm));
 
                     vm.IsDarkTheme = false;
                     WaitAndPump(350);
@@ -244,8 +259,8 @@ internal static class UiCaptureRunner
                     vm.IsDarkTheme = true;
                     WaitAndPump(300);
 
-                    // 8. Instances page (Dark)
-                    win.NavigateTo("instances");
+                    // 8. Instances page opened from Settings -> Developer Diagnostics (Dark)
+                    vm.OpenInstancesMonitorCommand.Execute(null);
                     WaitAndPump(450);
                     captures.Add(CaptureWindow(win, outputDir, "08_instances_dark.png", "MainWindow:instances", "dark", vm));
 
@@ -550,6 +565,18 @@ internal static class UiCaptureRunner
         }
         vm.SelectedDevice = vm.Devices[0];
 
+        // Seed realistic custom device groups for DevicesPage tabs & card group badges
+        var grpDesk = vm.CreateDeviceGroup("桌面外设");
+        var grpPower = vm.CreateDeviceGroup("储能电源");
+        if (grpPower is not null) vm.AssignDeviceToGroup(ecoDev.LogicalDeviceId, grpPower.Id);
+        if (grpDesk is not null)
+        {
+            vm.AssignDeviceToGroup(inphicDev.LogicalDeviceId, grpDesk.Id);
+            vm.AssignDeviceToGroup(langtuDev.LogicalDeviceId, grpDesk.Id);
+        }
+        vm.SelectedDeviceGroup = vm.DeviceGroups.FirstOrDefault();
+        vm.ApplyDeviceGroupFilter();
+
         // Seed Automation presets & sample execution log
         vm.AddUpsPresetsCommand.Execute(null);
         vm.AutomationLogs.Insert(0, new AutomationExecutionRecord
@@ -779,6 +806,24 @@ internal static class UiCaptureRunner
             var child = VisualTreeHelper.GetChild(root, i);
             TraverseVisualTree(child, visit, root);
         }
+    }
+
+    private static void ScrollFirstPageScrollViewerToBottom(DependencyObject root)
+    {
+        ScrollViewer? found = null;
+        TraverseVisualTree(root, (fe, _) =>
+        {
+            if (found is null &&
+                fe is ScrollViewer sv &&
+                sv.IsVisible &&
+                !string.Equals(sv.Name, "PART_ContentHost", StringComparison.Ordinal) &&
+                sv.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled &&
+                sv.ScrollableHeight > 0.5)
+            {
+                found = sv;
+            }
+        });
+        found?.ScrollToBottom();
     }
 
     private static void SelectFirstTabControlIndex(DependencyObject root, int index)
